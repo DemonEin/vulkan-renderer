@@ -1,0 +1,449 @@
+
+
+times in msec
+ clock   self+sourced   self:  sourced script
+ clock   elapsed:              other lines
+
+000.290  000.290: --- NVIM STARTING ---
+000.340  000.049: event init
+000.390  000.050: early init
+000.479  000.089: locale set
+000.495  000.015: init first window
+000.645  000.151: inits 1
+000.651  000.005: window checked
+000.653  000.002: parsing arguments
+000.910  000.041  000.041: require('vim.shared')
+000.987  000.024  000.024: require('vim._meta')
+000.989  000.077  000.053: require('vim._editor')
+000.990  000.139  000.021: require('vim._init_packages')
+001.356  000.565: init lua interpreter
+001.372  000.016: expanding arguments
+001.393  000.021: inits 2
+001.557  000.164: init highlight
+001.557  000.001: waiting for UI
+002.383  000.826: done waiting for UI
+002.401  000.018: init screen for UI
+002.584  000.183: init default mappings
+002.594  000.011: init default autocommands
+002.989  000.081  000.081: sourcing /usr/share/nvim/runtime/ftplugin.vim
+003.103  000.048  000.048: sourcing /usr/share/nvim/runtime/indent.vim
+004.796  000.103  000.103: require('packer.util')
+004.821  000.756  000.654: require('packer')
+004.952  000.129  000.129: require('packer.log')
+005.292  000.075  000.075: require('packer.async')
+005.434  000.040  000.040: require('packer.result')
+005.436  000.142  000.103: require('packer.jobs')
+005.440  000.444  000.227: require('packer.plugin_utils')
+005.550  000.105  000.105: require('packer.snapshot')
+005.725  001.867  000.432: require('plugins')
+005.845  000.116  000.116: require('catppuccin')
+006.267  000.031  000.031: require('catppuccin.lib.hashing')
+008.060  000.131  000.131: require('vim.lsp.log')
+008.633  000.004  000.004: require('vim.F')
+008.637  000.575  000.571: require('vim.lsp.protocol')
+009.669  000.198  000.198: require('vim.lsp._snippet')
+009.752  000.080  000.080: require('vim.highlight')
+009.762  001.123  000.845: require('vim.lsp.util')
+009.769  002.176  000.346: require('vim.lsp.handlers')
+010.068  000.298  000.298: require('vim.lsp.rpc')
+010.202  000.131  000.131: require('vim.lsp.sync')
+010.909  000.365  000.365: require('vim.lsp.buf')
+011.047  000.136  000.136: require('vim.lsp.diagnostic')
+011.203  000.153  000.153: require('vim.lsp.codelens')
+011.265  004.550  001.291: require('vim.lsp')
+011.293  004.838  000.288: require('lspconfig.util')
+011.295  004.987  000.149: require('lspconfig.configs')
+011.297  005.024  000.038: require('lspconfig')
+011.365  000.067  000.067: require('lspconfig.server_configurations.rust_analyzer')
+011.528  000.004  000.004: require('vim.keymap')
+012.609  000.744  000.744: require('vim.diagnostic')
+012.726  000.051  000.051: require('lspconfig.server_configurations.pyright')
+012.900  000.074  000.074: require('lspconfig.server_configurations.tsserver')
+013.288  001.816  000.943: require('lsp-config')
+014.245  000.929  000.929: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/catppuccin/colors/catppuccin.vim
+014.429  010.623  000.774: sourcing /home/daniel/.config/nvim/init.lua
+014.436  001.090: sourcing vimrc file(s)
+014.596  000.119  000.119: sourcing /usr/share/nvim/runtime/filetype.lua
+015.058  000.012  000.012: sourcing /usr/share/nvim/runtime/filetype.vim
+015.180  000.055  000.055: sourcing /usr/share/nvim/runtime/syntax/synload.vim
+015.249  000.173  000.117: sourcing /usr/share/nvim/runtime/syntax/syntax.vim
+015.608  000.099  000.099: sourcing /usr/share/nvim/runtime/plugin/gzip.vim
+015.622  000.005  000.005: sourcing /usr/share/nvim/runtime/plugin/health.vim
+015.857  000.114  000.114: sourcing /usr/share/nvim/runtime/pack/dist/opt/matchit/plugin/matchit.vim
+016.253  000.624  000.511: sourcing /usr/share/nvim/runtime/plugin/matchit.vim
+016.356  000.094  000.094: sourcing /usr/share/nvim/runtime/plugin/matchparen.vim
+016.594  000.229  000.229: sourcing /usr/share/nvim/runtime/plugin/netrwPlugin.vim
+016.694  000.005  000.005: sourcing /home/daniel/.local/share/nvim/rplugin.vim
+016.699  000.088  000.083: sourcing /usr/share/nvim/runtime/plugin/rplugin.vim
+016.749  000.042  000.042: sourcing /usr/share/nvim/runtime/plugin/shada.vim
+017.115  000.021  000.021: sourcing /usr/share/nvim/runtime/plugin/spellfile.vim
+017.201  000.073  000.073: sourcing /usr/share/nvim/runtime/plugin/tarPlugin.vim
+017.263  000.047  000.047: sourcing /usr/share/nvim/runtime/plugin/tohtml.vim
+017.284  000.010  000.010: sourcing /usr/share/nvim/runtime/plugin/tutor.vim
+017.389  000.095  000.095: sourcing /usr/share/nvim/runtime/plugin/zipPlugin.vim
+017.615  000.182  000.182: sourcing /home/daniel/.config/nvim/plugin/packer_compiled.lua
+017.750  000.045  000.045: sourcing /usr/share/nvim/runtime/plugin/man.lua
+018.141  001.746: loading rtp plugins
+018.565  000.337  000.337: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/fzf/plugin/fzf.vim
+018.795  000.116  000.116: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/nvim-lspconfig/plugin/lspconfig.lua
+018.877  000.021  000.021: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/plenary.nvim/plugin/plenary.vim
+019.235  000.272  000.272: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/telescope.nvim/plugin/telescope.lua
+020.036  000.084  000.084: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/utility.vim
+020.866  000.067  000.067: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/highlight.vim
+021.446  001.831  001.680: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/plugin/gitgutter.vim
+021.527  000.810: loading packages
+021.549  000.022: loading after plugins
+021.888  000.340: inits 3
+022.935  001.046: reading ShaDa
+023.040  000.105: opening buffers
+023.171  000.073  000.073: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter.vim
+023.316  000.203: BufEnter autocommands
+023.319  000.003: editing files in windows
+023.816  000.497: VimEnter autocommands
+023.819  000.002: UIEnter autocommands
+023.982  000.123  000.123: sourcing /usr/share/nvim/runtime/autoload/provider/clipboard.vim
+023.987  000.045: before starting main loop
+024.750  000.763: first screen update
+024.752  000.002: --- NVIM STARTED ---
+
+
+times in msec
+ clock   self+sourced   self:  sourced script
+ clock   elapsed:              other lines
+
+000.302  000.302: --- NVIM STARTING ---
+000.359  000.057: event init
+000.408  000.049: early init
+000.495  000.087: locale set
+000.512  000.017: init first window
+000.664  000.152: inits 1
+000.669  000.005: window checked
+000.984  000.315: parsing arguments
+001.249  000.043  000.043: require('vim.shared')
+001.310  000.023  000.023: require('vim._meta')
+001.311  000.060  000.038: require('vim._editor')
+001.312  000.124  000.020: require('vim._init_packages')
+001.644  000.536: init lua interpreter
+001.664  000.020: expanding arguments
+001.685  000.021: inits 2
+001.860  000.175: init highlight
+001.862  000.002: waiting for UI
+002.564  000.702: done waiting for UI
+002.581  000.018: init screen for UI
+002.720  000.138: init default mappings
+002.730  000.010: init default autocommands
+003.124  000.048  000.048: sourcing /usr/share/nvim/runtime/ftplugin.vim
+003.207  000.053  000.053: sourcing /usr/share/nvim/runtime/indent.vim
+004.707  000.101  000.101: require('packer.util')
+004.731  000.754  000.653: require('packer')
+004.928  000.195  000.195: require('packer.log')
+005.257  000.099  000.099: require('packer.async')
+005.407  000.041  000.041: require('packer.result')
+005.409  000.150  000.108: require('packer.jobs')
+005.413  000.472  000.224: require('packer.plugin_utils')
+005.526  000.108  000.108: require('packer.snapshot')
+005.703  001.986  000.456: require('plugins')
+005.841  000.134  000.134: require('catppuccin')
+006.251  000.033  000.033: require('catppuccin.lib.hashing')
+008.017  000.106  000.106: require('vim.lsp.log')
+008.609  000.004  000.004: require('vim.F')
+008.612  000.592  000.588: require('vim.lsp.protocol')
+009.552  000.200  000.200: require('vim.lsp._snippet')
+009.636  000.081  000.081: require('vim.highlight')
+009.646  001.034  000.753: require('vim.lsp.util')
+009.654  002.102  000.370: require('vim.lsp.handlers')
+010.018  000.363  000.363: require('vim.lsp.rpc')
+010.189  000.167  000.167: require('vim.lsp.sync')
+011.021  000.472  000.472: require('vim.lsp.buf')
+011.145  000.121  000.121: require('vim.lsp.diagnostic')
+011.316  000.169  000.169: require('vim.lsp.codelens')
+011.392  004.686  001.293: require('vim.lsp')
+011.422  004.982  000.296: require('lspconfig.util')
+011.424  005.131  000.149: require('lspconfig.configs')
+011.426  005.169  000.038: require('lspconfig')
+011.501  000.072  000.072: require('lspconfig.server_configurations.rust_analyzer')
+011.696  000.005  000.005: require('vim.keymap')
+012.914  000.841  000.841: require('vim.diagnostic')
+013.123  000.061  000.061: require('lspconfig.server_configurations.pyright')
+013.304  000.080  000.080: require('lspconfig.server_configurations.tsserver')
+013.538  001.933  000.946: require('lsp-config')
+014.349  000.782  000.782: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/catppuccin/colors/catppuccin.vim
+014.506  010.840  000.730: sourcing /home/daniel/.config/nvim/init.lua
+014.512  000.841: sourcing vimrc file(s)
+014.673  000.120  000.120: sourcing /usr/share/nvim/runtime/filetype.lua
+015.065  000.011  000.011: sourcing /usr/share/nvim/runtime/filetype.vim
+015.175  000.058  000.058: sourcing /usr/share/nvim/runtime/syntax/synload.vim
+015.245  000.163  000.105: sourcing /usr/share/nvim/runtime/syntax/syntax.vim
+015.604  000.099  000.099: sourcing /usr/share/nvim/runtime/plugin/gzip.vim
+015.618  000.005  000.005: sourcing /usr/share/nvim/runtime/plugin/health.vim
+015.875  000.132  000.132: sourcing /usr/share/nvim/runtime/pack/dist/opt/matchit/plugin/matchit.vim
+016.274  000.649  000.517: sourcing /usr/share/nvim/runtime/plugin/matchit.vim
+016.384  000.100  000.100: sourcing /usr/share/nvim/runtime/plugin/matchparen.vim
+016.624  000.231  000.231: sourcing /usr/share/nvim/runtime/plugin/netrwPlugin.vim
+016.724  000.005  000.005: sourcing /home/daniel/.local/share/nvim/rplugin.vim
+016.729  000.088  000.083: sourcing /usr/share/nvim/runtime/plugin/rplugin.vim
+016.782  000.044  000.044: sourcing /usr/share/nvim/runtime/plugin/shada.vim
+017.178  000.025  000.025: sourcing /usr/share/nvim/runtime/plugin/spellfile.vim
+017.273  000.081  000.081: sourcing /usr/share/nvim/runtime/plugin/tarPlugin.vim
+017.338  000.050  000.050: sourcing /usr/share/nvim/runtime/plugin/tohtml.vim
+017.360  000.011  000.011: sourcing /usr/share/nvim/runtime/plugin/tutor.vim
+017.471  000.100  000.100: sourcing /usr/share/nvim/runtime/plugin/zipPlugin.vim
+017.697  000.180  000.180: sourcing /home/daniel/.config/nvim/plugin/packer_compiled.lua
+017.831  000.043  000.043: sourcing /usr/share/nvim/runtime/plugin/man.lua
+018.158  001.647: loading rtp plugins
+018.604  000.354  000.354: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/fzf/plugin/fzf.vim
+018.799  000.114  000.114: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/nvim-lspconfig/plugin/lspconfig.lua
+018.869  000.020  000.020: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/plenary.nvim/plugin/plenary.vim
+019.195  000.241  000.241: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/telescope.nvim/plugin/telescope.lua
+020.030  000.090  000.090: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/utility.vim
+020.851  000.079  000.079: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/highlight.vim
+021.439  001.867  001.698: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/plugin/gitgutter.vim
+021.524  000.771: loading packages
+021.535  000.011: loading after plugins
+021.843  000.308: inits 3
+022.851  001.008: reading ShaDa
+024.018  001.168: opening buffers
+024.172  000.083  000.083: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter.vim
+024.324  000.223: BufEnter autocommands
+024.326  000.002: editing files in windows
+214.365  189.322  189.322: sourcing /usr/share/nvim/runtime/autoload/netrw.vim
+215.202  000.028  000.028: sourcing /home/daniel/.local/share/nvim/.netrwhist
+217.193  000.691  000.691: require('vim.filetype')
+219.168  000.697  000.697: require('vim.filetype.detect')
+219.297  000.011  000.011: sourcing /usr/share/nvim/runtime/scripts.vim
+221.861  000.211  000.211: sourcing /usr/share/nvim/runtime/syntax/netrw.vim
+223.171  000.197  000.197: sourcing /usr/share/nvim/runtime/syntax/netrw.vim
+292.502  000.129  000.129: sourcing /usr/share/nvim/runtime/autoload/provider/clipboard.vim
+294.659  079.047: VimEnter autocommands
+294.662  000.004: UIEnter autocommands
+294.665  000.002: before starting main loop
+296.035  001.371: first screen update
+296.037  000.002: --- NVIM STARTED ---
+
+
+times in msec
+ clock   self+sourced   self:  sourced script
+ clock   elapsed:              other lines
+
+000.305  000.305: --- NVIM STARTING ---
+000.352  000.046: event init
+000.402  000.050: early init
+000.493  000.091: locale set
+000.509  000.016: init first window
+000.662  000.153: inits 1
+000.668  000.006: window checked
+000.961  000.293: parsing arguments
+001.265  000.042  000.042: require('vim.shared')
+001.332  000.023  000.023: require('vim._meta')
+001.333  000.065  000.042: require('vim._editor')
+001.334  000.127  000.021: require('vim._init_packages')
+001.694  000.606: init lua interpreter
+001.713  000.019: expanding arguments
+001.735  000.022: inits 2
+001.900  000.165: init highlight
+001.901  000.001: waiting for UI
+002.683  000.782: done waiting for UI
+002.701  000.018: init screen for UI
+002.845  000.144: init default mappings
+002.855  000.010: init default autocommands
+003.350  000.090  000.090: sourcing /usr/share/nvim/runtime/ftplugin.vim
+003.438  000.032  000.032: sourcing /usr/share/nvim/runtime/indent.vim
+004.855  000.104  000.104: require('packer.util')
+004.881  000.829  000.725: require('packer')
+005.007  000.125  000.125: require('packer.log')
+005.312  000.074  000.074: require('packer.async')
+005.454  000.039  000.039: require('packer.result')
+005.456  000.142  000.103: require('packer.jobs')
+005.460  000.441  000.225: require('packer.plugin_utils')
+005.579  000.114  000.114: require('packer.snapshot')
+005.782  001.895  000.387: require('plugins')
+005.902  000.117  000.117: require('catppuccin')
+006.304  000.032  000.032: require('catppuccin.lib.hashing')
+008.078  000.104  000.104: require('vim.lsp.log')
+008.513  000.004  000.004: require('vim.F')
+008.515  000.435  000.431: require('vim.lsp.protocol')
+009.445  000.202  000.202: require('vim.lsp._snippet')
+009.528  000.081  000.081: require('vim.highlight')
+009.539  001.023  000.741: require('vim.lsp.util')
+009.547  001.911  000.350: require('vim.lsp.handlers')
+009.841  000.292  000.292: require('vim.lsp.rpc')
+009.982  000.139  000.139: require('vim.lsp.sync')
+010.725  000.412  000.412: require('vim.lsp.buf')
+010.841  000.113  000.113: require('vim.lsp.diagnostic')
+010.994  000.151  000.151: require('vim.lsp.codelens')
+011.068  004.266  001.248: require('vim.lsp')
+011.097  004.605  000.339: require('lspconfig.util')
+011.099  004.754  000.149: require('lspconfig.configs')
+011.101  004.792  000.037: require('lspconfig')
+011.171  000.067  000.067: require('lspconfig.server_configurations.rust_analyzer')
+011.346  000.004  000.004: require('vim.keymap')
+012.441  000.759  000.759: require('vim.diagnostic')
+012.605  000.065  000.065: require('lspconfig.server_configurations.pyright')
+012.728  000.046  000.046: require('lspconfig.server_configurations.tsserver')
+013.156  001.869  000.994: require('lsp-config')
+013.969  000.790  000.790: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/catppuccin/colors/catppuccin.vim
+014.102  010.269  000.708: sourcing /home/daniel/.config/nvim/init.lua
+014.108  000.861: sourcing vimrc file(s)
+014.262  000.115  000.115: sourcing /usr/share/nvim/runtime/filetype.lua
+014.729  000.015  000.015: sourcing /usr/share/nvim/runtime/filetype.vim
+014.940  000.091  000.091: sourcing /usr/share/nvim/runtime/syntax/synload.vim
+015.028  000.272  000.181: sourcing /usr/share/nvim/runtime/syntax/syntax.vim
+015.442  000.100  000.100: sourcing /usr/share/nvim/runtime/plugin/gzip.vim
+015.456  000.005  000.005: sourcing /usr/share/nvim/runtime/plugin/health.vim
+015.716  000.118  000.118: sourcing /usr/share/nvim/runtime/pack/dist/opt/matchit/plugin/matchit.vim
+016.195  000.732  000.614: sourcing /usr/share/nvim/runtime/plugin/matchit.vim
+016.303  000.098  000.098: sourcing /usr/share/nvim/runtime/plugin/matchparen.vim
+016.599  000.288  000.288: sourcing /usr/share/nvim/runtime/plugin/netrwPlugin.vim
+016.720  000.005  000.005: sourcing /home/daniel/.local/share/nvim/rplugin.vim
+016.725  000.094  000.089: sourcing /usr/share/nvim/runtime/plugin/rplugin.vim
+016.777  000.043  000.043: sourcing /usr/share/nvim/runtime/plugin/shada.vim
+017.166  000.020  000.020: sourcing /usr/share/nvim/runtime/plugin/spellfile.vim
+017.253  000.075  000.075: sourcing /usr/share/nvim/runtime/plugin/tarPlugin.vim
+017.318  000.049  000.049: sourcing /usr/share/nvim/runtime/plugin/tohtml.vim
+017.339  000.010  000.010: sourcing /usr/share/nvim/runtime/plugin/tutor.vim
+017.445  000.096  000.096: sourcing /usr/share/nvim/runtime/plugin/zipPlugin.vim
+017.693  000.203  000.203: sourcing /home/daniel/.config/nvim/plugin/packer_compiled.lua
+017.828  000.046  000.046: sourcing /usr/share/nvim/runtime/plugin/man.lua
+018.165  001.797: loading rtp plugins
+018.625  000.374  000.374: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/fzf/plugin/fzf.vim
+018.822  000.117  000.117: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/nvim-lspconfig/plugin/lspconfig.lua
+018.891  000.020  000.020: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/plenary.nvim/plugin/plenary.vim
+019.194  000.245  000.245: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/telescope.nvim/plugin/telescope.lua
+019.999  000.089  000.089: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/utility.vim
+020.939  000.072  000.072: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/highlight.vim
+021.510  001.967  001.806: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/plugin/gitgutter.vim
+021.608  000.720: loading packages
+021.621  000.013: loading after plugins
+021.929  000.308: inits 3
+022.938  001.010: reading ShaDa
+023.961  001.023: opening buffers
+024.105  000.079  000.079: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter.vim
+024.253  000.213: BufEnter autocommands
+024.255  000.002: editing files in windows
+212.577  187.671  187.671: sourcing /usr/share/nvim/runtime/autoload/netrw.vim
+213.398  000.028  000.028: sourcing /home/daniel/.local/share/nvim/.netrwhist
+215.458  000.686  000.686: require('vim.filetype')
+217.357  000.662  000.662: require('vim.filetype.detect')
+217.480  000.011  000.011: sourcing /usr/share/nvim/runtime/scripts.vim
+220.554  000.217  000.217: sourcing /usr/share/nvim/runtime/syntax/netrw.vim
+221.887  000.200  000.200: sourcing /usr/share/nvim/runtime/syntax/netrw.vim
+291.468  000.131  000.131: sourcing /usr/share/nvim/runtime/autoload/provider/clipboard.vim
+293.773  079.912: VimEnter autocommands
+293.775  000.003: UIEnter autocommands
+293.778  000.002: before starting main loop
+295.103  001.326: first screen update
+295.105  000.002: --- NVIM STARTED ---
+
+
+times in msec
+ clock   self+sourced   self:  sourced script
+ clock   elapsed:              other lines
+
+000.296  000.296: --- NVIM STARTING ---
+000.344  000.048: event init
+000.391  000.047: early init
+000.475  000.084: locale set
+000.491  000.016: init first window
+000.642  000.151: inits 1
+000.647  000.005: window checked
+000.959  000.312: parsing arguments
+001.225  000.049  000.049: require('vim.shared')
+001.292  000.022  000.022: require('vim._meta')
+001.294  000.065  000.043: require('vim._editor')
+001.295  000.136  000.021: require('vim._init_packages')
+001.682  000.587: init lua interpreter
+001.701  000.019: expanding arguments
+001.722  000.020: inits 2
+001.884  000.163: init highlight
+001.885  000.001: waiting for UI
+002.576  000.691: done waiting for UI
+002.606  000.030: init screen for UI
+002.696  000.089: init default mappings
+002.706  000.010: init default autocommands
+003.101  000.033  000.033: sourcing /usr/share/nvim/runtime/ftplugin.vim
+003.159  000.018  000.018: sourcing /usr/share/nvim/runtime/indent.vim
+004.736  000.141  000.141: require('packer.util')
+004.787  000.825  000.684: require('packer')
+004.913  000.124  000.124: require('packer.log')
+005.215  000.075  000.075: require('packer.async')
+005.354  000.039  000.039: require('packer.result')
+005.356  000.140  000.101: require('packer.jobs')
+005.360  000.436  000.222: require('packer.plugin_utils')
+005.469  000.104  000.104: require('packer.snapshot')
+005.639  001.843  000.354: require('plugins')
+005.801  000.158  000.158: require('catppuccin')
+006.247  000.032  000.032: require('catppuccin.lib.hashing')
+008.017  000.102  000.102: require('vim.lsp.log')
+008.498  000.006  000.006: require('vim.F')
+008.500  000.480  000.474: require('vim.lsp.protocol')
+009.447  000.196  000.196: require('vim.lsp._snippet')
+009.528  000.078  000.078: require('vim.highlight')
+009.538  001.037  000.762: require('vim.lsp.util')
+009.545  001.979  000.359: require('vim.lsp.handlers')
+009.836  000.290  000.290: require('vim.lsp.rpc')
+009.970  000.132  000.132: require('vim.lsp.sync')
+010.716  000.386  000.386: require('vim.lsp.buf')
+010.838  000.120  000.120: require('vim.lsp.diagnostic')
+011.025  000.185  000.185: require('vim.lsp.codelens')
+011.101  004.375  001.284: require('vim.lsp')
+011.156  004.722  000.347: require('lspconfig.util')
+011.159  004.872  000.150: require('lspconfig.configs')
+011.161  004.909  000.037: require('lspconfig')
+011.233  000.070  000.070: require('lspconfig.server_configurations.rust_analyzer')
+011.419  000.004  000.004: require('vim.keymap')
+012.568  000.802  000.802: require('vim.diagnostic')
+012.740  000.078  000.078: require('lspconfig.server_configurations.pyright')
+012.956  000.090  000.090: require('lspconfig.server_configurations.tsserver')
+013.240  001.879  000.904: require('lsp-config')
+014.186  000.920  000.920: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/catppuccin/colors/catppuccin.vim
+014.377  010.658  000.848: sourcing /home/daniel/.config/nvim/init.lua
+014.383  000.969: sourcing vimrc file(s)
+014.541  000.118  000.118: sourcing /usr/share/nvim/runtime/filetype.lua
+014.925  000.011  000.011: sourcing /usr/share/nvim/runtime/filetype.vim
+015.032  000.056  000.056: sourcing /usr/share/nvim/runtime/syntax/synload.vim
+015.105  000.163  000.107: sourcing /usr/share/nvim/runtime/syntax/syntax.vim
+015.459  000.097  000.097: sourcing /usr/share/nvim/runtime/plugin/gzip.vim
+015.474  000.005  000.005: sourcing /usr/share/nvim/runtime/plugin/health.vim
+015.779  000.180  000.180: sourcing /usr/share/nvim/runtime/pack/dist/opt/matchit/plugin/matchit.vim
+016.149  000.668  000.488: sourcing /usr/share/nvim/runtime/plugin/matchit.vim
+016.253  000.094  000.094: sourcing /usr/share/nvim/runtime/plugin/matchparen.vim
+016.491  000.230  000.230: sourcing /usr/share/nvim/runtime/plugin/netrwPlugin.vim
+016.588  000.005  000.005: sourcing /home/daniel/.local/share/nvim/rplugin.vim
+016.593  000.086  000.081: sourcing /usr/share/nvim/runtime/plugin/rplugin.vim
+016.644  000.043  000.043: sourcing /usr/share/nvim/runtime/plugin/shada.vim
+017.012  000.019  000.019: sourcing /usr/share/nvim/runtime/plugin/spellfile.vim
+017.093  000.069  000.069: sourcing /usr/share/nvim/runtime/plugin/tarPlugin.vim
+017.154  000.046  000.046: sourcing /usr/share/nvim/runtime/plugin/tohtml.vim
+017.174  000.010  000.010: sourcing /usr/share/nvim/runtime/plugin/tutor.vim
+017.277  000.093  000.093: sourcing /usr/share/nvim/runtime/plugin/zipPlugin.vim
+017.495  000.174  000.174: sourcing /home/daniel/.config/nvim/plugin/packer_compiled.lua
+017.627  000.043  000.043: sourcing /usr/share/nvim/runtime/plugin/man.lua
+017.971  001.619: loading rtp plugins
+018.399  000.341  000.341: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/fzf/plugin/fzf.vim
+018.593  000.114  000.114: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/nvim-lspconfig/plugin/lspconfig.lua
+018.662  000.020  000.020: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/plenary.nvim/plugin/plenary.vim
+018.994  000.257  000.257: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/telescope.nvim/plugin/telescope.lua
+019.827  000.087  000.087: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/utility.vim
+020.772  000.068  000.068: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter/highlight.vim
+021.337  001.954  001.799: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/plugin/gitgutter.vim
+021.423  000.765: loading packages
+021.434  000.011: loading after plugins
+021.754  000.320: inits 3
+022.772  001.018: reading ShaDa
+023.812  001.040: opening buffers
+023.945  000.072  000.072: sourcing /home/daniel/.local/share/nvim/site/pack/packer/start/vim-gitgutter/autoload/gitgutter.vim
+024.094  000.210: BufEnter autocommands
+024.096  000.002: editing files in windows
+218.772  194.036  194.036: sourcing /usr/share/nvim/runtime/autoload/netrw.vim
+219.619  000.027  000.027: sourcing /home/daniel/.local/share/nvim/.netrwhist
+221.671  000.703  000.703: require('vim.filetype')
+223.657  000.687  000.687: require('vim.filetype.detect')
+223.800  000.011  000.011: sourcing /usr/share/nvim/runtime/scripts.vim
+226.399  000.207  000.207: sourcing /usr/share/nvim/runtime/syntax/netrw.vim
+227.711  000.177  000.177: sourcing /usr/share/nvim/runtime/syntax/netrw.vim
+298.803  000.130  000.130: sourcing /usr/share/nvim/runtime/autoload/provider/clipboard.vim
+301.060  080.985: VimEnter autocommands
+301.063  000.003: UIEnter autocommands
+301.065  000.002: before starting main loop
+302.465  001.400: first screen update
+302.467  000.002: --- NVIM STARTED ---
