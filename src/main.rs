@@ -20,10 +20,13 @@ struct Renderer {
     surface: vk::SurfaceKHR,
     swapchain_loader: khr::Swapchain,
     swapchain: vk::SwapchainKHR,
+    command_pool: vk::CommandPool,
     command_buffer: vk::CommandBuffer,
+    image_views: Vec<vk::ImageView>,
     render_pass: vk::RenderPass,
     framebuffers: Vec<vk::Framebuffer>,
     extent: vk::Extent2D,
+    pipeline_layout: vk::PipelineLayout,
     graphics_pipeline: vk::Pipeline,
     in_flight_fence: vk::Fence,
     image_available_semaphore: vk::Semaphore,
@@ -191,11 +194,15 @@ impl Renderer {
             ..Default::default()
         };
 
-        // TODO consider calling vk::DestroyPipeline
         let graphics_pipeline = unsafe {
             device.create_graphics_pipelines(vk::PipelineCache::null(), &[pipeline_info], None)
         }
         .unwrap()[0];
+
+        unsafe {
+            device.destroy_shader_module(vertex_shader_module, None);
+            device.destroy_shader_module(fragment_shader_module, None);
+        }
 
         let framebuffers = create_framebuffers(&device, &image_views, render_pass, extent);
 
@@ -217,10 +224,13 @@ impl Renderer {
             surface: surface_khr,
             swapchain_loader,
             swapchain,
+            command_pool,
             command_buffer,
+            image_views,
             render_pass,
             framebuffers,
             extent,
+            pipeline_layout,
             graphics_pipeline,
             in_flight_fence,
             image_available_semaphore,
@@ -330,48 +340,37 @@ impl Renderer {
     }
 }
 
-struct Instance;
-
-struct Device<'a> {
-    device: ash::Device,
-    instance: PhantomData<&'a ash::Instance>,
-}
-
-impl<'a> Device<'a> {
-    fn new(
-        instance: &'a ash::Instance,
-        device: &vk::PhysicalDevice,
-        queue_family_index: u32,
-    ) -> Result<Device<'a>, vk::Result> {
-        let priorities = [1.0];
-        let queue_create_info = vk::DeviceQueueCreateInfo {
-            queue_family_index,
-            // queue_family_index,
-            queue_count: 1,
-            p_queue_priorities: priorities.as_ptr(),
-            ..Default::default()
-        };
-        // let queue_create_info = queue_info;
-        let device_create_info = vk::DeviceCreateInfo {
-            p_queue_create_infos: &queue_create_info,
-            queue_create_info_count: 1,
-            pp_enabled_extension_names: &khr::Swapchain::name().as_ptr(),
-            enabled_extension_count: 1,
-            ..Default::default()
-        };
-        let ash_device = unsafe { instance.create_device(*device, &device_create_info, None) }?;
-        Ok(Self {
-            device: ash_device,
-            instance: PhantomData,
-        })
-    }
-}
-
-impl Drop for Device<'_> {
+impl Drop for Renderer {
     fn drop(&mut self) {
         unsafe {
+            self.device.destroy_semaphore(self.render_finished_semaphore, None);
+            self.device.destroy_semaphore(self.image_available_semaphore, None);
+            self.device.destroy_fence(self.in_flight_fence, None);
+
+            self.device.destroy_pipeline(self.graphics_pipeline, None);
+            self.device.destroy_pipeline_layout(self.pipeline_layout, None);
+
+            for framebuffer in &self.framebuffers {
+                self.device.destroy_framebuffer(*framebuffer, None);
+            }
+
+            self.device.destroy_render_pass(self.render_pass, None);
+
+            for image_view in &self.image_views {
+                self.device.destroy_image_view(*image_view, None);
+            }
+
+            self.device.destroy_command_pool(self.command_pool, None);
+            
+            self.swapchain_loader.destroy_swapchain(self.swapchain, None);
+
             self.device.destroy_device(None);
+
+            self.surface_loader.destroy_surface(self.surface, None);
+            
+            self.instance.destroy_instance(None);
         }
+
     }
 }
 
@@ -619,13 +618,11 @@ fn create_shader_module(device: &ash::Device, bytecode: &[u8]) -> vk::ShaderModu
         ..Default::default()
     };
 
-    // TODO consider calling DestroyShaderModule later
     unsafe { device.create_shader_module(&create_info, None).unwrap() }
 }
 
 fn create_pipeline_layout(device: &ash::Device) -> vk::PipelineLayout {
     let create_info = vk::PipelineLayoutCreateInfo::default();
-    // TODO consider calling DestroyPipelineLayout
     unsafe { device.create_pipeline_layout(&create_info, None).unwrap() }
 }
 
@@ -696,7 +693,6 @@ fn create_framebuffers(
             ..Default::default()
         };
 
-        // TODO consider calling destroy framebuffer
         framebuffers.push(unsafe { device.create_framebuffer(&create_info, None).unwrap() });
     }
     framebuffers
@@ -710,7 +706,6 @@ fn create_command_pool(device: &ash::Device, queue_family_index: u32) -> vk::Com
     };
 
     unsafe {
-        // TODO consider calling vkDestroyCommandPool
         device.create_command_pool(&create_info, None).unwrap()
     }
 }
@@ -732,7 +727,6 @@ fn create_semaphore(device: &ash::Device) -> vk::Semaphore {
     unsafe {
         let create_info = vk::SemaphoreCreateInfo::default();
 
-        // TODO call destroy
         device.create_semaphore(&create_info, None).unwrap()
     }
 }
@@ -748,7 +742,6 @@ fn create_fence(device: &ash::Device, signaled: bool) -> vk::Fence {
             ..Default::default()
         };
 
-        // TODO call destroy
         device.create_fence(&create_info, None).unwrap()
     }
 }
