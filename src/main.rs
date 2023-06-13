@@ -343,6 +343,9 @@ impl Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         unsafe {
+            // could not block on this until later, could be less coarse
+            self.device.device_wait_idle();
+
             self.device.destroy_semaphore(self.render_finished_semaphore, None);
             self.device.destroy_semaphore(self.image_available_semaphore, None);
             self.device.destroy_fence(self.in_flight_fence, None);
@@ -379,7 +382,6 @@ fn main() {
     let window = Window::new(&event_loop).unwrap();
 
     let renderer = Renderer::for_window(&window);
-    renderer.draw_frame();
 
     event_loop.run(move |event, _, control_flow| match event {
         Event::WindowEvent {
@@ -387,7 +389,10 @@ fn main() {
             ..
         } => {
             control_flow.set_exit();
-        }
+        },
+        Event::MainEventsCleared => {
+            renderer.draw_frame();
+        },
         _ => (),
     });
 }
