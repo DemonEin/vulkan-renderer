@@ -10,6 +10,11 @@ use ash::vk;
 use std::ffi::{c_char, CStr};
 use std::marker::PhantomData;
 
+// for additional type safety
+const fn const_into(value: u16) -> usize {
+    value as usize
+}
+
 struct Renderer {
     entry: ash::Entry,
     instance: ash::Instance,
@@ -21,19 +26,19 @@ struct Renderer {
     swapchain_loader: khr::Swapchain,
     swapchain: vk::SwapchainKHR,
     command_pool: vk::CommandPool,
-    command_buffer: vk::CommandBuffer,
     image_views: Vec<vk::ImageView>,
     render_pass: vk::RenderPass,
     framebuffers: Vec<vk::Framebuffer>,
     extent: vk::Extent2D,
     pipeline_layout: vk::PipelineLayout,
     graphics_pipeline: vk::Pipeline,
-    in_flight_fence: vk::Fence,
-    image_available_semaphore: vk::Semaphore,
-    render_finished_semaphore: vk::Semaphore,
+    frame_recordings: [FrameRecording; const_into(Renderer::FRAME_RECORDINGS_COUNT)],
+    current_frame_recording: usize
 }
 
 impl Renderer {
+
+    const FRAME_RECORDINGS_COUNT: u16 = 2;
 
     fn for_window(window: &Window) -> Self {
         let entry: ash::Entry = ash::Entry::linked();
@@ -208,12 +213,17 @@ impl Renderer {
 
         let command_pool = create_command_pool(&device, queue_family_index);
 
-        let command_buffer = create_command_buffer(&device, command_pool);
+        let command_buffers = create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
 
-        let image_available_semaphore = create_semaphore(&device);
-        let render_finished_semaphore = create_semaphore(&device);
-        let in_flight_fence = create_fence(&device, true);
-        
+        let frame_recordings = std::array::from_fn(|index| {
+            FrameRecording {
+                command_buffer: command_buffers[index],
+                image_available_semaphore: create_semaphore(&device),
+                render_finished_semaphore: create_semaphore(&device),
+                in_flight_fence: create_fence(&device, true),
+            }
+        });
+
         Self {
             entry,
             instance,
@@ -225,50 +235,51 @@ impl Renderer {
             swapchain_loader,
             swapchain,
             command_pool,
-            command_buffer,
             image_views,
             render_pass,
             framebuffers,
             extent,
             pipeline_layout,
             graphics_pipeline,
-            in_flight_fence,
-            image_available_semaphore,
-            render_finished_semaphore,
+            frame_recordings,
+            current_frame_recording: 0,
         }
     }
 
-    fn draw_frame(&self) {
+    fn draw_frame(&mut self) {
         unsafe {
-            self.device.wait_for_fences(&[self.in_flight_fence], true, u64::MAX);
-            self.device.reset_fences(&[self.in_flight_fence]);
+            let frame_recording = &self.frame_recordings[self.current_frame_recording];
+
+            self.device.wait_for_fences(&[frame_recording.in_flight_fence], true, u64::MAX);
+            self.device.reset_fences(&[frame_recording.in_flight_fence]);
 
             let next_image_index = self.swapchain_loader.acquire_next_image(
                 self.swapchain,
                 u64::MAX,
-                self.image_available_semaphore,
+                frame_recording.image_available_semaphore,
                 vk::Fence::null(),
             ).unwrap().0;
 
-            self.device.reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty());
+            self.device.reset_command_buffer(frame_recording.command_buffer, vk::CommandBufferResetFlags::empty());
 
             self.record_command_buffer(self.framebuffers[next_image_index as usize]);
 
             let submit_info = vk::SubmitInfo {
-                p_wait_semaphores: [self.image_available_semaphore].as_ptr(),
+                p_wait_semaphores: [frame_recording.image_available_semaphore].as_ptr(),
                 wait_semaphore_count: 1,
                 p_wait_dst_stage_mask: [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT].as_ptr(),
-                p_command_buffers: [self.command_buffer].as_ptr(),
+                p_command_buffers: [frame_recording.command_buffer].as_ptr(),
                 command_buffer_count: 1,
-                p_signal_semaphores: [self.render_finished_semaphore].as_ptr(),
+                p_signal_semaphores: [frame_recording.render_finished_semaphore].as_ptr(),
                 signal_semaphore_count: 1,
                 ..Default::default()
             };
 
-            self.device.queue_submit(self.queue, &[submit_info], self.in_flight_fence);
+            self.device.queue_submit(self.queue, &[submit_info], frame_recording.in_flight_fence);
+
 
             let present_info = vk::PresentInfoKHR {
-                p_wait_semaphores: &self.render_finished_semaphore,
+                p_wait_semaphores: &frame_recording.render_finished_semaphore,
                 wait_semaphore_count: 1,
                 p_swapchains: &self.swapchain,
                 swapchain_count: 1,
@@ -277,13 +288,17 @@ impl Renderer {
             };
 
             self.swapchain_loader.queue_present(self.queue, &present_info);
+
+            self.current_frame_recording = (self.current_frame_recording + 1) % usize::from(Self::FRAME_RECORDINGS_COUNT);
         }
     }
 
     fn record_command_buffer(&self, framebuffer: vk::Framebuffer) {
         unsafe {
+            let command_buffer = self.frame_recordings[self.current_frame_recording].command_buffer;
+
             let buffer_begin_info = vk::CommandBufferBeginInfo::default();
-            self.device.begin_command_buffer(self.command_buffer, &buffer_begin_info);
+            self.device.begin_command_buffer(command_buffer, &buffer_begin_info);
 
             let clear_color = vk::ClearValue {
                 color: vk::ClearColorValue {
@@ -303,13 +318,13 @@ impl Renderer {
             };
 
             self.device.cmd_begin_render_pass(
-                self.command_buffer,
+                command_buffer,
                 &render_pass_begin_info,
                 vk::SubpassContents::INLINE,
             );
 
             self.device.cmd_bind_pipeline(
-                self.command_buffer,
+                command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
                 self.graphics_pipeline,
             );
@@ -323,19 +338,19 @@ impl Renderer {
                 min_depth: 0.0,
                 max_depth: 1.0,
             }];
-            self.device.cmd_set_viewport(self.command_buffer, 0, &viewports);
+            self.device.cmd_set_viewport(command_buffer, 0, &viewports);
 
             let scissors = [vk::Rect2D {
                 offset: vk::Offset2D::default(),
                 extent: self.extent,
             }];
-            self.device.cmd_set_scissor(self.command_buffer, 0, &scissors);
+            self.device.cmd_set_scissor(command_buffer, 0, &scissors);
 
-            self.device.cmd_draw(self.command_buffer, 3, 1, 0, 0);
+            self.device.cmd_draw(command_buffer, 3, 1, 0, 0);
 
-            self.device.cmd_end_render_pass(self.command_buffer);
+            self.device.cmd_end_render_pass(command_buffer);
 
-            self.device.end_command_buffer(self.command_buffer).unwrap();
+            self.device.end_command_buffer(command_buffer).unwrap();
         };
     }
 }
@@ -346,9 +361,9 @@ impl Drop for Renderer {
             // could not block on this until later, could be less coarse
             self.device.device_wait_idle();
 
-            self.device.destroy_semaphore(self.render_finished_semaphore, None);
-            self.device.destroy_semaphore(self.image_available_semaphore, None);
-            self.device.destroy_fence(self.in_flight_fence, None);
+            for frame_recording in &mut self.frame_recordings {
+                frame_recording.destroy(&self.device);
+            }
 
             self.device.destroy_pipeline(self.graphics_pipeline, None);
             self.device.destroy_pipeline_layout(self.pipeline_layout, None);
@@ -377,11 +392,28 @@ impl Drop for Renderer {
     }
 }
 
+struct FrameRecording {
+    command_buffer: vk::CommandBuffer,
+    in_flight_fence: vk::Fence,
+    image_available_semaphore: vk::Semaphore,
+    render_finished_semaphore: vk::Semaphore,
+}
+
+impl FrameRecording {
+
+    // consider mut on self, not needed but it feels like it makes sense
+    unsafe fn destroy(&mut self, device: &ash::Device) {
+        device.destroy_semaphore(self.render_finished_semaphore, None);
+        device.destroy_semaphore(self.image_available_semaphore, None);
+        device.destroy_fence(self.in_flight_fence, None);
+    }
+}
+
 fn main() {
     let event_loop = EventLoop::new();
     let window = Window::new(&event_loop).unwrap();
 
-    let renderer = Renderer::for_window(&window);
+    let mut renderer = Renderer::for_window(&window);
 
     event_loop.run(move |event, _, control_flow| match event {
         Event::WindowEvent {
@@ -715,16 +747,16 @@ fn create_command_pool(device: &ash::Device, queue_family_index: u32) -> vk::Com
     }
 }
 
-fn create_command_buffer(device: &ash::Device, command_pool: vk::CommandPool) -> vk::CommandBuffer {
+fn create_command_buffers(device: &ash::Device, command_pool: vk::CommandPool, count: u32) -> Vec<vk::CommandBuffer> {
     unsafe {
         let create_info = vk::CommandBufferAllocateInfo {
             command_pool,
             level: vk::CommandBufferLevel::PRIMARY,
-            command_buffer_count: 1,
+            command_buffer_count: count,
             ..Default::default()
         };
 
-        device.allocate_command_buffers(&create_info).unwrap()[0]
+        device.allocate_command_buffers(&create_info).unwrap()
     }
 }
 
