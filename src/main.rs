@@ -33,11 +33,10 @@ struct Renderer {
     pipeline_layout: vk::PipelineLayout,
     graphics_pipeline: vk::Pipeline,
     frame_recordings: [FrameRecording; const_into(Renderer::FRAME_RECORDINGS_COUNT)],
-    current_frame_recording: usize
+    current_frame_recording: usize,
 }
 
 impl Renderer {
-
     const FRAME_RECORDINGS_COUNT: u16 = 2;
 
     fn for_window(window: &Window) -> Self {
@@ -49,16 +48,19 @@ impl Renderer {
             .unwrap()
             .to_vec();
 
-        let instance = create_instance(&entry, &required_extensions).expect("instance create failed");
+        let instance =
+            create_instance(&entry, &required_extensions).expect("instance create failed");
 
         let surface_khr = unsafe {
-            ash_window::create_surface(&entry, &instance, display_handle, window_handle, None).unwrap()
+            ash_window::create_surface(&entry, &instance, display_handle, window_handle, None)
+                .unwrap()
         };
 
         let physical_device = pick_physical_device(&instance).expect("pick_physical_device failed");
         let queue_family_index = find_queue_family_index(&instance, &physical_device)
             .expect("failed to get queue family index");
-        let device = create_logical_device(&instance, &physical_device, queue_family_index).unwrap();
+        let device =
+            create_logical_device(&instance, &physical_device, queue_family_index).unwrap();
         let queue = unsafe { device.get_device_queue(0, 0) };
 
         let surface = khr::Surface::new(&entry, &instance);
@@ -213,15 +215,14 @@ impl Renderer {
 
         let command_pool = create_command_pool(&device, queue_family_index);
 
-        let command_buffers = create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
+        let command_buffers =
+            create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
 
-        let frame_recordings = std::array::from_fn(|index| {
-            FrameRecording {
-                command_buffer: command_buffers[index],
-                image_available_semaphore: create_semaphore(&device),
-                render_finished_semaphore: create_semaphore(&device),
-                in_flight_fence: create_fence(&device, true),
-            }
+        let frame_recordings = std::array::from_fn(|index| FrameRecording {
+            command_buffer: command_buffers[index],
+            image_available_semaphore: create_semaphore(&device),
+            render_finished_semaphore: create_semaphore(&device),
+            in_flight_fence: create_fence(&device, true),
         });
 
         Self {
@@ -250,17 +251,25 @@ impl Renderer {
         unsafe {
             let frame_recording = &self.frame_recordings[self.current_frame_recording];
 
-            self.device.wait_for_fences(&[frame_recording.in_flight_fence], true, u64::MAX);
+            self.device
+                .wait_for_fences(&[frame_recording.in_flight_fence], true, u64::MAX);
             self.device.reset_fences(&[frame_recording.in_flight_fence]);
 
-            let next_image_index = self.swapchain_loader.acquire_next_image(
-                self.swapchain,
-                u64::MAX,
-                frame_recording.image_available_semaphore,
-                vk::Fence::null(),
-            ).unwrap().0;
+            let next_image_index = self
+                .swapchain_loader
+                .acquire_next_image(
+                    self.swapchain,
+                    u64::MAX,
+                    frame_recording.image_available_semaphore,
+                    vk::Fence::null(),
+                )
+                .unwrap()
+                .0;
 
-            self.device.reset_command_buffer(frame_recording.command_buffer, vk::CommandBufferResetFlags::empty());
+            self.device.reset_command_buffer(
+                frame_recording.command_buffer,
+                vk::CommandBufferResetFlags::empty(),
+            );
 
             self.record_command_buffer(self.framebuffers[next_image_index as usize]);
 
@@ -275,8 +284,8 @@ impl Renderer {
                 ..Default::default()
             };
 
-            self.device.queue_submit(self.queue, &[submit_info], frame_recording.in_flight_fence);
-
+            self.device
+                .queue_submit(self.queue, &[submit_info], frame_recording.in_flight_fence);
 
             let present_info = vk::PresentInfoKHR {
                 p_wait_semaphores: &frame_recording.render_finished_semaphore,
@@ -287,9 +296,11 @@ impl Renderer {
                 ..Default::default()
             };
 
-            self.swapchain_loader.queue_present(self.queue, &present_info);
+            self.swapchain_loader
+                .queue_present(self.queue, &present_info);
 
-            self.current_frame_recording = (self.current_frame_recording + 1) % usize::from(Self::FRAME_RECORDINGS_COUNT);
+            self.current_frame_recording =
+                (self.current_frame_recording + 1) % usize::from(Self::FRAME_RECORDINGS_COUNT);
         }
     }
 
@@ -298,7 +309,8 @@ impl Renderer {
             let command_buffer = self.frame_recordings[self.current_frame_recording].command_buffer;
 
             let buffer_begin_info = vk::CommandBufferBeginInfo::default();
-            self.device.begin_command_buffer(command_buffer, &buffer_begin_info);
+            self.device
+                .begin_command_buffer(command_buffer, &buffer_begin_info);
 
             let clear_color = vk::ClearValue {
                 color: vk::ClearColorValue {
@@ -366,7 +378,8 @@ impl Drop for Renderer {
             }
 
             self.device.destroy_pipeline(self.graphics_pipeline, None);
-            self.device.destroy_pipeline_layout(self.pipeline_layout, None);
+            self.device
+                .destroy_pipeline_layout(self.pipeline_layout, None);
 
             for framebuffer in &self.framebuffers {
                 self.device.destroy_framebuffer(*framebuffer, None);
@@ -379,16 +392,16 @@ impl Drop for Renderer {
             }
 
             self.device.destroy_command_pool(self.command_pool, None);
-            
-            self.swapchain_loader.destroy_swapchain(self.swapchain, None);
+
+            self.swapchain_loader
+                .destroy_swapchain(self.swapchain, None);
 
             self.device.destroy_device(None);
 
             self.surface_loader.destroy_surface(self.surface, None);
-            
+
             self.instance.destroy_instance(None);
         }
-
     }
 }
 
@@ -400,7 +413,6 @@ struct FrameRecording {
 }
 
 impl FrameRecording {
-
     // consider mut on self, not needed but it feels like it makes sense
     unsafe fn destroy(&mut self, device: &ash::Device) {
         device.destroy_semaphore(self.render_finished_semaphore, None);
@@ -421,10 +433,10 @@ fn main() {
             ..
         } => {
             control_flow.set_exit();
-        },
+        }
         Event::MainEventsCleared => {
             renderer.draw_frame();
-        },
+        }
         _ => (),
     });
 }
@@ -444,7 +456,7 @@ fn create_instance(
     };
 
     let validation_layers = ["VK_LAYER_KHRONOS_validation\0".as_ptr() as *const c_char];
-    
+
     let enabled_layers: &[*const c_char] = if cfg!(debug_assertions) {
         &validation_layers
     } else {
@@ -742,12 +754,14 @@ fn create_command_pool(device: &ash::Device, queue_family_index: u32) -> vk::Com
         ..Default::default()
     };
 
-    unsafe {
-        device.create_command_pool(&create_info, None).unwrap()
-    }
+    unsafe { device.create_command_pool(&create_info, None).unwrap() }
 }
 
-fn create_command_buffers(device: &ash::Device, command_pool: vk::CommandPool, count: u32) -> Vec<vk::CommandBuffer> {
+fn create_command_buffers(
+    device: &ash::Device,
+    command_pool: vk::CommandPool,
+    count: u32,
+) -> Vec<vk::CommandBuffer> {
     unsafe {
         let create_info = vk::CommandBufferAllocateInfo {
             command_pool,
@@ -782,4 +796,3 @@ fn create_fence(device: &ash::Device, signaled: bool) -> vk::Fence {
         device.create_fence(&create_info, None).unwrap()
     }
 }
-
