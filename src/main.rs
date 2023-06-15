@@ -4,6 +4,8 @@ use winit::event::{Event, WindowEvent};
 use winit::event_loop::EventLoop;
 use winit::window::Window;
 
+use const_str::cstr;
+
 use ash::extensions::khr;
 use ash::vk;
 
@@ -98,18 +100,17 @@ impl Renderer {
         let vertex_shader_module = create_shader_module(&device, &vertex_shader_code);
         let fragment_shader_module = create_shader_module(&device, &fragment_shader_code);
 
-        // TODO deduplicate these
         let vertex_shader_stage_info = vk::PipelineShaderStageCreateInfo {
             stage: vk::ShaderStageFlags::VERTEX,
             module: vertex_shader_module,
-            p_name: "main\0".as_ptr() as *const i8,
+            p_name: cstr!("main").as_ptr(),
             ..Default::default()
         };
 
         let fragment_shader_stage_info = vk::PipelineShaderStageCreateInfo {
             stage: vk::ShaderStageFlags::FRAGMENT,
             module: fragment_shader_module,
-            p_name: "main\0".as_ptr() as *const i8,
+            p_name: cstr!("main").as_ptr(),
             ..Default::default()
         };
 
@@ -127,14 +128,13 @@ impl Renderer {
 
         let input_assembly = vk::PipelineInputAssemblyStateCreateInfo {
             topology: vk::PrimitiveTopology::TRIANGLE_LIST,
-            primitive_restart_enable: false as vk::Bool32,
+            primitive_restart_enable: vk::FALSE,
             ..Default::default()
         };
 
         let viewport = vk::Viewport {
             x: 0.0,
             y: 0.0,
-            // TODO think about these conversions
             width: extent.width as f32,
             height: extent.height as f32,
             min_depth: 0.0,
@@ -153,13 +153,13 @@ impl Renderer {
         };
 
         let rasterizer_create_info = vk::PipelineRasterizationStateCreateInfo {
-            depth_clamp_enable: false as vk::Bool32,
-            rasterizer_discard_enable: false as vk::Bool32,
+            depth_clamp_enable: vk::FALSE,
+            rasterizer_discard_enable: vk::FALSE,
             polygon_mode: vk::PolygonMode::FILL,
             line_width: 1.0,
             cull_mode: vk::CullModeFlags::BACK,
             front_face: vk::FrontFace::CLOCKWISE,
-            depth_bias_enable: false as vk::Bool32,
+            depth_bias_enable: vk::FALSE,
             ..Default::default()
         };
 
@@ -170,12 +170,12 @@ impl Renderer {
                 | vk::ColorComponentFlags::G
                 | vk::ColorComponentFlags::B
                 | vk::ColorComponentFlags::A,
-            blend_enable: false as vk::Bool32,
+            blend_enable: vk::FALSE,
             ..Default::default()
         };
 
         let color_blending = vk::PipelineColorBlendStateCreateInfo {
-            logic_op_enable: false as vk::Bool32,
+            logic_op_enable: vk::FALSE,
             attachment_count: 1,
             p_attachments: &color_blend_attachment,
             ..Default::default()
@@ -344,7 +344,6 @@ impl Renderer {
             let viewports = [vk::Viewport {
                 x: 0.0,
                 y: 0.0,
-                // TODO remove as/consider
                 width: self.extent.width as f32,
                 height: self.extent.height as f32,
                 min_depth: 0.0,
@@ -441,21 +440,20 @@ fn main() {
     });
 }
 
-static APP_NAME: &str = "my app\0";
+static APP_NAME: &CStr = cstr!("my app");
 
 fn create_instance(
     entry: &ash::Entry,
     enabled_extension_names: &[*const i8],
 ) -> Result<ash::Instance, vk::Result> {
     let app_info = vk::ApplicationInfo {
-        // TODO make nicer, not use as
-        p_application_name: APP_NAME.as_ptr() as *const c_char,
+        p_application_name: APP_NAME.as_ptr(),
         application_version: 0,
         //  api_version: vk::make_api_version(0, 1, 0, 0),
         ..Default::default()
     };
 
-    let validation_layers = ["VK_LAYER_KHRONOS_validation\0".as_ptr() as *const c_char];
+    let validation_layers = [cstr!("VK_LAYER_KHRONOS_validation").as_ptr()];
 
     let enabled_layers: &[*const c_char] = if cfg!(debug_assertions) {
         &validation_layers
@@ -463,13 +461,13 @@ fn create_instance(
         &[]
     };
 
+    // at the end of the day, some things can only be done at runtime
     let instance_info = vk::InstanceCreateInfo {
         p_application_info: &app_info,
         pp_enabled_extension_names: enabled_extension_names.as_ptr(),
-        enabled_extension_count: enabled_extension_names.len() as u32,
+        enabled_extension_count: enabled_extension_names.len().try_into().unwrap(),
         pp_enabled_layer_names: enabled_layers.as_ptr(),
-        // TODO remove as, consider
-        enabled_layer_count: enabled_layers.len() as u32,
+        enabled_layer_count: enabled_layers.len().try_into().unwrap(),
         ..Default::default()
     };
     unsafe { entry.create_instance(&instance_info, None) }
@@ -516,7 +514,6 @@ fn find_queue_family_index(instance: &ash::Instance, device: &vk::PhysicalDevice
     }
 }
 
-// copied to other function, TODO remove
 fn create_logical_device(
     instance: &ash::Instance,
     device: &vk::PhysicalDevice,
@@ -548,8 +545,6 @@ fn create_swapchain(
     surface_capabilities: vk::SurfaceCapabilitiesKHR,
     surface_format: vk::SurfaceFormatKHR,
 ) -> vk::SwapchainKHR {
-    // TODO remove
-    assert!(supports_extent(surface_capabilities, extent));
     let min_image_count = surface_capabilities.min_image_count + 1;
     assert!(min_image_count <= surface_capabilities.max_image_count);
 
@@ -564,8 +559,7 @@ fn create_swapchain(
         present_mode: vk::PresentModeKHR::IMMEDIATE,
         composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
         pre_transform: vk::SurfaceTransformFlagsKHR::IDENTITY,
-        // TODO consider cleaning
-        clipped: true as vk::Bool32,
+        clipped: vk::TRUE,
         surface,
         ..Default::default()
     };
@@ -573,18 +567,13 @@ fn create_swapchain(
     let swapchain = unsafe {
         swapchain_loader
             .create_swapchain(&create_info, None)
-            // TODO remove unwrap
             .unwrap()
     };
     swapchain
 }
 
-// let info = vk::DeviceCreateInfo {
-//
-
 fn get_extent(surface_capabilities: vk::SurfaceCapabilitiesKHR, window: &Window) -> vk::Extent2D {
     let size = window.inner_size();
-    // copied
     match surface_capabilities.current_extent.width {
         std::u32::MAX => vk::Extent2D {
             width: size.width,
@@ -592,13 +581,6 @@ fn get_extent(surface_capabilities: vk::SurfaceCapabilitiesKHR, window: &Window)
         },
         _ => surface_capabilities.current_extent,
     }
-    // I wrote this
-    /*
-    vk::Extent2D {
-        width: size.width,
-        height: size.height,
-    }
-    */
 }
 
 fn supports_extent(capabilities: vk::SurfaceCapabilitiesKHR, extent: vk::Extent2D) -> bool {
@@ -675,7 +657,6 @@ fn create_pipeline_layout(device: &ash::Device) -> vk::PipelineLayout {
     unsafe { device.create_pipeline_layout(&create_info, None).unwrap() }
 }
 
-// TODO make this not make external assumptions
 fn create_render_pass(device: &ash::Device, format: vk::Format) -> vk::RenderPass {
     let color_attachment = vk::AttachmentDescription {
         format,

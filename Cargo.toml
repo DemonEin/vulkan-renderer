@@ -10,3 +10,4 @@ ash = { version = "0.37", features = ["linked"] }
 ash-window = "0.12"
 raw-window-handle = "0.5"
 winit = "0.28"
+const-str = "0.5"
