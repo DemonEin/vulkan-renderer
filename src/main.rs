@@ -96,6 +96,8 @@ impl Renderer {
 
         let vertex_shader_code = std::fs::read("shaders/vert.spv").unwrap();
         let fragment_shader_code = std::fs::read("shaders/frag.spv").unwrap();
+        let vertex_shader_code = bytes_to_u32_slice(vertex_shader_code.as_slice()).unwrap();
+        let fragment_shader_code = bytes_to_u32_slice(fragment_shader_code.as_slice()).unwrap();
 
         let vertex_shader_module = create_shader_module(&device, &vertex_shader_code);
         let fragment_shader_module = create_shader_module(&device, &fragment_shader_code);
@@ -442,6 +444,21 @@ fn main() {
 
 static APP_NAME: &CStr = cstr!("my app");
 
+fn bytes_to_u32_slice(bytes: &[u8]) -> Result<&[u32], ()> {
+    unsafe {
+        if bytes.as_ptr() as usize % std::mem::align_of::<u32>() == 0
+            && bytes.len() % std::mem::size_of::<u32>() == 0
+        {
+            Ok(std::slice::from_raw_parts(
+                bytes.as_ptr().cast(),
+                bytes.len() / std::mem::size_of::<u32>(),
+            ))
+        } else {
+            Err(())
+        }
+    }
+}
+
 fn create_instance(
     entry: &ash::Entry,
     enabled_extension_names: &[*const i8],
@@ -633,19 +650,10 @@ fn create_image_views(
     image_views
 }
 
-/*
-fn get_shader_code<P: AsRef<std::path::Path>>(path: P) -> std::io::Result<Vec<u32>> {
-    let bytes = std::fs::read(path)?;
-}
-*/
-
-fn create_shader_module(device: &ash::Device, bytecode: &[u8]) -> vk::ShaderModule {
-    // TODO move assert/constraint check
-    assert!(bytecode.len() % std::mem::size_of::<u32>() == 0);
-
+fn create_shader_module(device: &ash::Device, bytecode: &[u32]) -> vk::ShaderModule {
     let create_info = vk::ShaderModuleCreateInfo {
-        p_code: bytecode.as_ptr() as *const u32,
-        code_size: bytecode.len(),
+        p_code: bytecode.as_ptr(),
+        code_size: bytecode.len() * std::mem::size_of::<u32>(),
         ..Default::default()
     };
 
