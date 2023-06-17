@@ -10,7 +10,6 @@ use ash::extensions::khr;
 use ash::vk;
 
 use std::ffi::{c_char, CStr};
-use std::marker::PhantomData;
 
 // for additional type safety
 const fn const_into(value: u16) -> usize {
@@ -18,9 +17,9 @@ const fn const_into(value: u16) -> usize {
 }
 
 struct Renderer {
+    #[allow(dead_code)]
     entry: ash::Entry,
     instance: ash::Instance,
-    physical_device: vk::PhysicalDevice,
     device: ash::Device,
     queue: vk::Queue,
     surface_loader: khr::Surface,
@@ -72,7 +71,7 @@ impl Renderer {
                 .unwrap()
         };
 
-        let extent = get_extent(surface_capabilities, &window);
+        let extent = get_extent(surface_capabilities, window);
 
         let surface_format = get_surface_format(&surface, physical_device, surface_khr).unwrap();
 
@@ -99,8 +98,8 @@ impl Renderer {
         let vertex_shader_code = bytes_to_u32_slice(vertex_shader_code.as_slice()).unwrap();
         let fragment_shader_code = bytes_to_u32_slice(fragment_shader_code.as_slice()).unwrap();
 
-        let vertex_shader_module = create_shader_module(&device, &vertex_shader_code);
-        let fragment_shader_module = create_shader_module(&device, &fragment_shader_code);
+        let vertex_shader_module = create_shader_module(&device, vertex_shader_code);
+        let fragment_shader_module = create_shader_module(&device, fragment_shader_code);
 
         let vertex_shader_stage_info = vk::PipelineShaderStageCreateInfo {
             stage: vk::ShaderStageFlags::VERTEX,
@@ -132,20 +131,6 @@ impl Renderer {
             topology: vk::PrimitiveTopology::TRIANGLE_LIST,
             primitive_restart_enable: vk::FALSE,
             ..Default::default()
-        };
-
-        let viewport = vk::Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: extent.width as f32,
-            height: extent.height as f32,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        };
-
-        let scissor = vk::Rect2D {
-            offset: vk::Offset2D { x: 0, y: 0 },
-            extent: extent,
         };
 
         let viewport_state = vk::PipelineViewportStateCreateInfo {
@@ -197,7 +182,7 @@ impl Renderer {
             p_color_blend_state: &color_blending,
             p_dynamic_state: &dynamic_state,
             layout: pipeline_layout,
-            render_pass: render_pass,
+            render_pass,
             subpass: 0,
             // base pipeline stuff
             ..Default::default()
@@ -230,7 +215,6 @@ impl Renderer {
         Self {
             entry,
             instance,
-            physical_device,
             device,
             queue,
             surface_loader: surface,
@@ -254,8 +238,11 @@ impl Renderer {
             let frame_recording = &self.frame_recordings[self.current_frame_recording];
 
             self.device
-                .wait_for_fences(&[frame_recording.in_flight_fence], true, u64::MAX);
-            self.device.reset_fences(&[frame_recording.in_flight_fence]);
+                .wait_for_fences(&[frame_recording.in_flight_fence], true, u64::MAX)
+                .unwrap();
+            self.device
+                .reset_fences(&[frame_recording.in_flight_fence])
+                .unwrap();
 
             let next_image_index = self
                 .swapchain_loader
@@ -268,10 +255,12 @@ impl Renderer {
                 .unwrap()
                 .0;
 
-            self.device.reset_command_buffer(
-                frame_recording.command_buffer,
-                vk::CommandBufferResetFlags::empty(),
-            );
+            self.device
+                .reset_command_buffer(
+                    frame_recording.command_buffer,
+                    vk::CommandBufferResetFlags::empty(),
+                )
+                .unwrap();
 
             self.record_command_buffer(self.framebuffers[next_image_index as usize]);
 
@@ -287,7 +276,8 @@ impl Renderer {
             };
 
             self.device
-                .queue_submit(self.queue, &[submit_info], frame_recording.in_flight_fence);
+                .queue_submit(self.queue, &[submit_info], frame_recording.in_flight_fence)
+                .unwrap();
 
             let present_info = vk::PresentInfoKHR {
                 p_wait_semaphores: &frame_recording.render_finished_semaphore,
@@ -299,7 +289,8 @@ impl Renderer {
             };
 
             self.swapchain_loader
-                .queue_present(self.queue, &present_info);
+                .queue_present(self.queue, &present_info)
+                .unwrap();
 
             self.current_frame_recording =
                 (self.current_frame_recording + 1) % usize::from(Self::FRAME_RECORDINGS_COUNT);
@@ -312,7 +303,8 @@ impl Renderer {
 
             let buffer_begin_info = vk::CommandBufferBeginInfo::default();
             self.device
-                .begin_command_buffer(command_buffer, &buffer_begin_info);
+                .begin_command_buffer(command_buffer, &buffer_begin_info)
+                .unwrap();
 
             let clear_color = vk::ClearValue {
                 color: vk::ClearColorValue {
@@ -372,7 +364,7 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         unsafe {
             // could not block on this until later, could be less coarse
-            self.device.device_wait_idle();
+            self.device.device_wait_idle().unwrap();
 
             for frame_recording in &mut self.frame_recordings {
                 frame_recording.destroy(&self.device);
@@ -490,7 +482,7 @@ fn create_instance(
     unsafe { entry.create_instance(&instance_info, None) }
 }
 
-fn device_is_suitable(device: &vk::PhysicalDevice) -> bool {
+fn device_is_suitable(_device: &vk::PhysicalDevice) -> bool {
     // TODO complete
     true
 }
@@ -527,7 +519,7 @@ fn find_queue_family_index(instance: &ash::Instance, device: &vk::PhysicalDevice
                 return Some(index.try_into().unwrap_unchecked());
             }
         }
-        return None;
+        None
     }
 }
 
@@ -581,12 +573,11 @@ fn create_swapchain(
         ..Default::default()
     };
 
-    let swapchain = unsafe {
+    unsafe {
         swapchain_loader
             .create_swapchain(&create_info, None)
             .unwrap()
-    };
-    swapchain
+    }
 }
 
 fn get_extent(surface_capabilities: vk::SurfaceCapabilitiesKHR, window: &Window) -> vk::Extent2D {
@@ -598,15 +589,6 @@ fn get_extent(surface_capabilities: vk::SurfaceCapabilitiesKHR, window: &Window)
         },
         _ => surface_capabilities.current_extent,
     }
-}
-
-fn supports_extent(capabilities: vk::SurfaceCapabilitiesKHR, extent: vk::Extent2D) -> bool {
-    let min_extent = capabilities.min_image_extent;
-    let max_extent = capabilities.min_image_extent;
-    min_extent.width <= extent.width
-        && max_extent.width >= extent.width
-        && min_extent.height <= extent.height
-        && max_extent.height >= extent.height
 }
 
 fn get_surface_format(
@@ -653,7 +635,7 @@ fn create_image_views(
 fn create_shader_module(device: &ash::Device, bytecode: &[u32]) -> vk::ShaderModule {
     let create_info = vk::ShaderModuleCreateInfo {
         p_code: bytecode.as_ptr(),
-        code_size: bytecode.len() * std::mem::size_of::<u32>(),
+        code_size: std::mem::size_of_val(bytecode),
         ..Default::default()
     };
 
