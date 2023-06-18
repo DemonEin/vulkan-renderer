@@ -266,12 +266,12 @@ impl Renderer {
             self.record_command_buffer(self.swapchain.framebuffers[next_image_index as usize]);
 
             let submit_info = vk::SubmitInfo {
-                p_wait_semaphores: [frame_recording.image_available_semaphore].as_ptr(),
+                p_wait_semaphores: &frame_recording.image_available_semaphore,
                 wait_semaphore_count: 1,
-                p_wait_dst_stage_mask: [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT].as_ptr(),
-                p_command_buffers: [frame_recording.command_buffer].as_ptr(),
+                p_wait_dst_stage_mask: &vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                p_command_buffers: &frame_recording.command_buffer,
                 command_buffer_count: 1,
-                p_signal_semaphores: [frame_recording.render_finished_semaphore].as_ptr(),
+                p_signal_semaphores: &frame_recording.render_finished_semaphore,
                 signal_semaphore_count: 1,
                 ..Default::default()
             };
