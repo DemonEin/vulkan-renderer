@@ -658,6 +658,8 @@ fn main() {
     let window = Window::new(&event_loop).unwrap();
 
     let mut renderer = Renderer::for_window(window);
+    let mut frame_count = 0;
+    let mut frame_count_time = std::time::SystemTime::now();
 
     event_loop.run(move |event, _, control_flow| match event {
         Event::WindowEvent {
@@ -668,6 +670,13 @@ fn main() {
         }
         Event::MainEventsCleared => {
             renderer.draw_frame();
+            if frame_count_time.elapsed().unwrap() > std::time::Duration::new(1, 0) {
+                println!("{} FPS", frame_count);
+                frame_count = 1;
+                frame_count_time = std::time::SystemTime::now();
+            } else {
+                frame_count += 1;
+            }
         }
         _ => (),
     });
