@@ -5,6 +5,7 @@ use winit::event_loop::EventLoop;
 use winit::window::Window;
 
 use const_str::cstr;
+use memoffset::offset_of;
 
 use ash::extensions::khr;
 use ash::vk;
@@ -35,6 +36,7 @@ struct Renderer {
     graphics_pipeline: vk::Pipeline,
     frame_recordings: [FrameRecording; const_into(Renderer::FRAME_RECORDINGS_COUNT)],
     current_frame_recording: usize,
+    vertex_buffer: VertexBuffer,
 }
 
 impl Renderer {
@@ -123,7 +125,19 @@ impl Renderer {
             ..Default::default()
         };
 
-        let vertex_input_info = vk::PipelineVertexInputStateCreateInfo::default();
+        let vertex_binding_descriptions = [Vertex::get_binding_description()];
+        let vertex_attribute_descriptions = Vertex::get_attribute_descriptions();
+
+        let vertex_input_info = vk::PipelineVertexInputStateCreateInfo {
+            p_vertex_binding_descriptions: vertex_binding_descriptions.as_ptr(),
+            vertex_binding_description_count: vertex_binding_descriptions.len().try_into().unwrap(),
+            p_vertex_attribute_descriptions: vertex_attribute_descriptions.as_ptr(),
+            vertex_attribute_description_count: vertex_attribute_descriptions
+                .len()
+                .try_into()
+                .unwrap(),
+            ..Default::default()
+        };
 
         let input_assembly = vk::PipelineInputAssemblyStateCreateInfo {
             topology: vk::PrimitiveTopology::TRIANGLE_LIST,
@@ -198,6 +212,8 @@ impl Renderer {
 
         let command_pool = create_command_pool(&device, queue_family_index);
 
+        let vertex_buffer = VertexBuffer::new(&instance, &device, physical_device);
+
         let command_buffers =
             create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
 
@@ -226,6 +242,7 @@ impl Renderer {
             graphics_pipeline,
             frame_recordings,
             current_frame_recording: 0,
+            vertex_buffer,
         }
     }
 
@@ -358,7 +375,16 @@ impl Renderer {
             }];
             self.device.cmd_set_scissor(command_buffer, 0, &scissors);
 
-            self.device.cmd_draw(command_buffer, 3, 1, 0, 0);
+            // these must be the same size
+            let vertex_buffers = [self.vertex_buffer.handle];
+            let offsets = [0];
+            debug_assert!(vertex_buffers.len() == offsets.len());
+
+            self.device
+                .cmd_bind_vertex_buffers(command_buffer, 0, &vertex_buffers, &offsets);
+
+            self.device
+                .cmd_draw(command_buffer, VERTICES.len().try_into().unwrap(), 1, 0, 0);
 
             self.device.cmd_end_render_pass(command_buffer);
 
@@ -400,6 +426,8 @@ impl Drop for Renderer {
         unsafe {
             // could not block on this until later, could be less coarse
             self.device.device_wait_idle().unwrap();
+
+            self.vertex_buffer.destroy(&self.device);
 
             for frame_recording in &mut self.frame_recordings {
                 frame_recording.destroy(&self.device);
@@ -487,6 +515,141 @@ impl FrameRecording {
         device.destroy_semaphore(self.render_finished_semaphore, None);
         device.destroy_semaphore(self.image_available_semaphore, None);
         device.destroy_fence(self.in_flight_fence, None);
+    }
+}
+
+struct Vector<const N: usize>([f32; N]);
+
+const VERTICES: [Vertex; 3] = [
+    Vertex {
+        position: Vector([0.0, -0.5]),
+        color: Vector([1.0, 0.0, 0.0]),
+    },
+    Vertex {
+        position: Vector([0.5, 0.5]),
+        color: Vector([0.0, 1.0, 0.0]),
+    },
+    Vertex {
+        position: Vector([-0.5, 0.5]),
+        color: Vector([0.0, 0.0, 1.0]),
+    },
+];
+
+struct Vertex {
+    position: Vector<2>,
+    color: Vector<3>,
+}
+
+impl Vertex {
+    fn get_binding_description() -> vk::VertexInputBindingDescription {
+        vk::VertexInputBindingDescription {
+            binding: 0,
+            stride: std::mem::size_of::<Self>().try_into().unwrap(),
+            input_rate: vk::VertexInputRate::VERTEX,
+        }
+    }
+
+    fn get_attribute_descriptions() -> [vk::VertexInputAttributeDescription; 2] {
+        [
+            vk::VertexInputAttributeDescription {
+                binding: 0,
+                location: 0,
+                format: vk::Format::R32G32_SFLOAT,
+                offset: offset_of!(Self, position).try_into().unwrap(),
+            },
+            vk::VertexInputAttributeDescription {
+                binding: 0,
+                location: 1,
+                format: vk::Format::R32G32B32_SFLOAT,
+                offset: offset_of!(Self, color).try_into().unwrap(),
+            },
+        ]
+    }
+}
+
+struct VertexBuffer {
+    handle: vk::Buffer,
+    memory: vk::DeviceMemory,
+}
+
+impl VertexBuffer {
+    fn new(
+        instance: &ash::Instance,
+        device: &ash::Device,
+        physical_device: vk::PhysicalDevice,
+    ) -> Self {
+        unsafe {
+            let buffer_create_info = vk::BufferCreateInfo {
+                size: std::mem::size_of_val(&VERTICES).try_into().unwrap(),
+                usage: vk::BufferUsageFlags::VERTEX_BUFFER,
+                sharing_mode: vk::SharingMode::EXCLUSIVE,
+                ..Default::default()
+            };
+
+            let handle = device.create_buffer(&buffer_create_info, None).unwrap();
+
+            let memory_requirements = device.get_buffer_memory_requirements(handle);
+
+            let memory_allocate_info = vk::MemoryAllocateInfo {
+                allocation_size: memory_requirements.size,
+                memory_type_index: Self::get_memory_type_index(
+                    instance,
+                    physical_device,
+                    memory_requirements.memory_type_bits,
+                    // HOST_COHERENT costs performance but apparently that doesn't matter, check
+                    // later, alterative is vkFlashMappedMemoryRanges
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                ),
+                ..Default::default()
+            };
+
+            let memory = device.allocate_memory(&memory_allocate_info, None).unwrap();
+
+            device.bind_buffer_memory(handle, memory, 0).unwrap();
+
+            let map_ptr = device
+                .map_memory(
+                    memory,
+                    0,
+                    buffer_create_info.size,
+                    vk::MemoryMapFlags::empty(),
+                )
+                .unwrap();
+            let map_ptr = std::mem::transmute::<_, *mut [Vertex; 3]>(map_ptr);
+            *map_ptr = VERTICES;
+            device.unmap_memory(memory);
+
+            Self { handle, memory }
+        }
+    }
+
+    unsafe fn destroy(&self, device: &ash::Device) {
+        device.destroy_buffer(self.handle, None);
+        device.free_memory(self.memory, None);
+    }
+
+    fn get_memory_type_index(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        memory_type_bits: u32,
+        properties: vk::MemoryPropertyFlags,
+    ) -> u32 {
+        unsafe {
+            let physical_device_memory_properties =
+                instance.get_physical_device_memory_properties(physical_device);
+            for index in 0..physical_device_memory_properties.memory_type_count {
+                if memory_type_bits & (1 << index) != 0
+                    && physical_device_memory_properties.memory_types
+                        [usize::try_from(index).unwrap()]
+                    .property_flags
+                        & properties
+                        == properties
+                {
+                    return index;
+                }
+            }
+            panic!();
+        }
     }
 }
 
