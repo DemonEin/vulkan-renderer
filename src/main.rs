@@ -212,7 +212,8 @@ impl Renderer {
 
         let command_pool = create_command_pool(&device, queue_family_index);
 
-        let vertex_buffer = VertexBuffer::new(&instance, &device, physical_device);
+        let vertex_buffer =
+            VertexBuffer::new(&instance, &device, physical_device, command_pool, queue);
 
         let command_buffers =
             create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
@@ -577,49 +578,60 @@ impl VertexBuffer {
         instance: &ash::Instance,
         device: &ash::Device,
         physical_device: vk::PhysicalDevice,
+        command_pool: vk::CommandPool,
+        queue: vk::Queue,
     ) -> Self {
         unsafe {
-            let buffer_create_info = vk::BufferCreateInfo {
-                size: std::mem::size_of_val(&VERTICES).try_into().unwrap(),
-                usage: vk::BufferUsageFlags::VERTEX_BUFFER,
-                sharing_mode: vk::SharingMode::EXCLUSIVE,
-                ..Default::default()
-            };
+            let buffer_size = std::mem::size_of_val(&VERTICES).try_into().unwrap();
 
-            let handle = device.create_buffer(&buffer_create_info, None).unwrap();
-
-            let memory_requirements = device.get_buffer_memory_requirements(handle);
-
-            let memory_allocate_info = vk::MemoryAllocateInfo {
-                allocation_size: memory_requirements.size,
-                memory_type_index: Self::get_memory_type_index(
-                    instance,
-                    physical_device,
-                    memory_requirements.memory_type_bits,
-                    // HOST_COHERENT costs performance but apparently that doesn't matter, check
-                    // later, alterative is vkFlashMappedMemoryRanges
-                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-                ),
-                ..Default::default()
-            };
-
-            let memory = device.allocate_memory(&memory_allocate_info, None).unwrap();
-
-            device.bind_buffer_memory(handle, memory, 0).unwrap();
+            let (staging_buffer, staging_buffer_memory) = create_buffer(
+                instance,
+                device,
+                physical_device,
+                buffer_size,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                vk::MemoryPropertyFlags::HOST_VISIBLE
+                    // could be faster see "Vertex buffer creation section TODO
+                    | vk::MemoryPropertyFlags::HOST_COHERENT,
+            );
 
             let map_ptr = device
                 .map_memory(
-                    memory,
+                    staging_buffer_memory,
                     0,
-                    buffer_create_info.size,
+                    buffer_size,
                     vk::MemoryMapFlags::empty(),
                 )
                 .unwrap();
             let map_ptr = std::mem::transmute::<_, *mut [Vertex; 3]>(map_ptr);
             *map_ptr = VERTICES;
-            device.unmap_memory(memory);
+            device.unmap_memory(staging_buffer_memory);
 
-            Self { handle, memory }
+            let (vertex_buffer, vertex_buffer_memory) = create_buffer(
+                instance,
+                device,
+                physical_device,
+                buffer_size,
+                vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::VERTEX_BUFFER,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            );
+
+            copy_buffer(
+                staging_buffer,
+                vertex_buffer,
+                buffer_size,
+                device,
+                command_pool,
+                queue,
+            );
+
+            device.destroy_buffer(staging_buffer, None);
+            device.free_memory(staging_buffer_memory, None);
+
+            Self {
+                handle: vertex_buffer,
+                memory: vertex_buffer_memory,
+            }
         }
     }
 
@@ -627,29 +639,121 @@ impl VertexBuffer {
         device.destroy_buffer(self.handle, None);
         device.free_memory(self.memory, None);
     }
+}
 
-    fn get_memory_type_index(
-        instance: &ash::Instance,
-        physical_device: vk::PhysicalDevice,
-        memory_type_bits: u32,
-        properties: vk::MemoryPropertyFlags,
-    ) -> u32 {
-        unsafe {
-            let physical_device_memory_properties =
-                instance.get_physical_device_memory_properties(physical_device);
-            for index in 0..physical_device_memory_properties.memory_type_count {
-                if memory_type_bits & (1 << index) != 0
-                    && physical_device_memory_properties.memory_types
-                        [usize::try_from(index).unwrap()]
+fn create_buffer(
+    instance: &ash::Instance,
+    device: &ash::Device,
+    physical_device: vk::PhysicalDevice,
+    size: vk::DeviceSize,
+    usage: vk::BufferUsageFlags,
+    properties: vk::MemoryPropertyFlags,
+) -> (vk::Buffer, vk::DeviceMemory) {
+    unsafe {
+        let buffer_create_info = vk::BufferCreateInfo {
+            size,
+            usage,
+            sharing_mode: vk::SharingMode::EXCLUSIVE,
+            ..Default::default()
+        };
+
+        let handle = device.create_buffer(&buffer_create_info, None).unwrap();
+
+        let memory_requirements = device.get_buffer_memory_requirements(handle);
+
+        let memory_allocate_info = vk::MemoryAllocateInfo {
+            allocation_size: memory_requirements.size,
+            memory_type_index: get_memory_type_index(
+                instance,
+                physical_device,
+                memory_requirements.memory_type_bits,
+                properties,
+            ),
+            ..Default::default()
+        };
+        // TODO consider using vulkan memory allocator https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+        let memory = device.allocate_memory(&memory_allocate_info, None).unwrap();
+
+        device.bind_buffer_memory(handle, memory, 0).unwrap();
+
+        (handle, memory)
+    }
+}
+
+fn get_memory_type_index(
+    instance: &ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    memory_type_bits: u32,
+    properties: vk::MemoryPropertyFlags,
+) -> u32 {
+    unsafe {
+        let physical_device_memory_properties =
+            instance.get_physical_device_memory_properties(physical_device);
+        for index in 0..physical_device_memory_properties.memory_type_count {
+            if memory_type_bits & (1 << index) != 0
+                && physical_device_memory_properties.memory_types[usize::try_from(index).unwrap()]
                     .property_flags
-                        & properties
-                        == properties
-                {
-                    return index;
-                }
+                    & properties
+                    == properties
+            {
+                return index;
             }
-            panic!();
         }
+        panic!();
+    }
+}
+
+fn copy_buffer(
+    source: vk::Buffer,
+    destination: vk::Buffer,
+    size: vk::DeviceSize,
+    device: &ash::Device,
+    command_pool: vk::CommandPool,
+    queue: vk::Queue,
+) {
+    unsafe {
+        // TODO do this with a command pool with VK_COMMAND_POOL_CREATE_TRNSIENT_BIT
+
+        let allocate_info = vk::CommandBufferAllocateInfo {
+            level: vk::CommandBufferLevel::PRIMARY,
+            command_pool,
+            command_buffer_count: 1,
+            ..Default::default()
+        };
+
+        let command_buffer = device.allocate_command_buffers(&allocate_info).unwrap()[0];
+
+        let begin_info = vk::CommandBufferBeginInfo {
+            flags: vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
+            ..Default::default()
+        };
+
+        device
+            .begin_command_buffer(command_buffer, &begin_info)
+            .unwrap();
+
+        let copy_region = vk::BufferCopy {
+            size,
+            ..Default::default()
+        };
+
+        device.cmd_copy_buffer(command_buffer, source, destination, &[copy_region]);
+
+        device.end_command_buffer(command_buffer).unwrap();
+
+        let submit_info = vk::SubmitInfo {
+            command_buffer_count: 1,
+            p_command_buffers: &command_buffer,
+            ..Default::default()
+        };
+
+        device
+            .queue_submit(queue, &[submit_info], vk::Fence::null())
+            .unwrap();
+        // TODO make this less coarse, use fence
+        device.queue_wait_idle(queue).unwrap();
+
+        device.free_command_buffers(command_pool, &[command_buffer]);
     }
 }
 
