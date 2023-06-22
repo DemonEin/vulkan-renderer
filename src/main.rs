@@ -22,11 +22,11 @@ struct Renderer {
     #[allow(dead_code)]
     entry: ash::Entry,
     instance: ash::Instance,
+    physical_device: vk::PhysicalDevice,
     device: ash::Device,
     queue: vk::Queue,
     surface_loader: khr::Surface,
     surface: vk::SurfaceKHR,
-    surface_capabilities: vk::SurfaceCapabilitiesKHR,
     surface_format: vk::SurfaceFormatKHR,
     swapchain_loader: khr::Swapchain,
     swapchain: Swapchain,
@@ -54,7 +54,7 @@ impl Renderer {
         let instance =
             create_instance(&entry, &required_extensions).expect("instance create failed");
 
-        let surface_khr = unsafe {
+        let surface = unsafe {
             ash_window::create_surface(&entry, &instance, display_handle, window_handle, None)
                 .unwrap()
         };
@@ -66,27 +66,22 @@ impl Renderer {
             create_logical_device(&instance, &physical_device, queue_family_index).unwrap();
         let queue = unsafe { device.get_device_queue(0, 0) };
 
-        let surface = khr::Surface::new(&entry, &instance);
-        let surface_capabilities = unsafe {
-            surface
-                .get_physical_device_surface_capabilities(physical_device, surface_khr)
-                .unwrap()
-        };
+        let surface_loader = khr::Surface::new(&entry, &instance);
 
-        let extent = get_extent(surface_capabilities, &window);
-
-        let surface_format = get_surface_format(&surface, physical_device, surface_khr).unwrap();
+        // TODO recreate swapchain with this
+        let surface_format = get_surface_format(&surface_loader, physical_device, surface).unwrap();
 
         let swapchain_loader = ash::extensions::khr::Swapchain::new(&instance, &device);
 
         let render_pass = create_render_pass(&device, surface_format.format);
 
         let swapchain = Swapchain::new(
+            &window,
             &device,
+            physical_device,
             &swapchain_loader,
-            surface_khr,
-            extent,
-            surface_capabilities,
+            &surface_loader,
+            surface,
             surface_format,
             render_pass,
         );
@@ -229,11 +224,11 @@ impl Renderer {
             window,
             entry,
             instance,
+            physical_device,
             device,
             queue,
-            surface_loader: surface,
-            surface: surface_khr,
-            surface_capabilities,
+            surface_loader,
+            surface,
             swapchain_loader,
             surface_format,
             swapchain,
@@ -324,7 +319,7 @@ impl Renderer {
     fn record_command_buffer(&self, framebuffer: vk::Framebuffer) {
         unsafe {
             let command_buffer = self.frame_recordings[self.current_frame_recording].command_buffer;
-            let extent = self.get_extent();
+            let extent = self.swapchain.extent;
 
             let buffer_begin_info = vk::CommandBufferBeginInfo::default();
             self.device
@@ -407,18 +402,15 @@ impl Renderer {
         }
 
         self.swapchain = Swapchain::new(
+            &self.window,
             &self.device,
+            self.physical_device,
             &self.swapchain_loader,
+            &self.surface_loader,
             self.surface,
-            self.get_extent(),
-            self.surface_capabilities,
             self.surface_format,
             self.render_pass,
         );
-    }
-
-    fn get_extent(&self) -> vk::Extent2D {
-        get_extent(self.surface_capabilities, &self.window)
     }
 }
 
@@ -455,34 +447,46 @@ impl Drop for Renderer {
 
 struct Swapchain {
     handle: vk::SwapchainKHR,
+    extent: vk::Extent2D,
     image_views: Vec<vk::ImageView>,
     framebuffers: Vec<vk::Framebuffer>,
 }
 
 impl Swapchain {
+    // TODO refactor
+    #[allow(clippy::too_many_arguments)]
     fn new(
+        window: &Window,
         device: &ash::Device,
-        loader: &khr::Swapchain,
+        physical_device: vk::PhysicalDevice,
+        swapchain_loader: &khr::Swapchain,
+        surface_loader: &khr::Surface,
         surface: vk::SurfaceKHR,
-        extent: vk::Extent2D,
-        surface_capabilities: vk::SurfaceCapabilitiesKHR,
         surface_format: vk::SurfaceFormatKHR,
         render_pass: vk::RenderPass,
     ) -> Self {
+        let surface_capabilities = unsafe {
+            surface_loader
+                .get_physical_device_surface_capabilities(physical_device, surface)
+                .unwrap()
+        };
+        let extent = get_extent(surface_capabilities, window);
+
         let handle = create_swapchain(
-            loader,
+            swapchain_loader,
             surface,
             extent,
             surface_capabilities,
             surface_format,
         );
 
-        let swapchain_images = unsafe { loader.get_swapchain_images(handle).unwrap() };
+        let swapchain_images = unsafe { swapchain_loader.get_swapchain_images(handle).unwrap() };
         let image_views = create_image_views(device, swapchain_images, surface_format.format);
         let framebuffers = create_framebuffers(device, &image_views, render_pass, extent);
 
         Self {
             handle,
+            extent,
             image_views,
             framebuffers,
         }
