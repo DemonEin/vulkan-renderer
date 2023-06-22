@@ -75,15 +75,19 @@ impl Renderer {
 
         let render_pass = create_render_pass(&device, surface_format.format);
 
+        let surface_capabilities =
+            get_surface_capabilities(&surface_loader, physical_device, surface);
+
+        let extent = get_extent(surface_capabilities, &window);
+
         let swapchain = Swapchain::new(
-            &window,
             &device,
-            physical_device,
             &swapchain_loader,
-            &surface_loader,
             surface,
             surface_format,
             render_pass,
+            extent,
+            surface_capabilities,
         );
 
         // the tut calls this section createGraphicsPipeline
@@ -396,20 +400,32 @@ impl Renderer {
     // consider "Handling resizes explicity" section in tutorial
     // consider "Handling minimization" section in tutorial
     fn recreate_swapchain(&mut self) {
+        // only destroy when we know we will create a new one
+        let surface_capabilities =
+            get_surface_capabilities(&self.surface_loader, self.physical_device, self.surface);
+
+        let extent = get_extent(surface_capabilities, &self.window);
+
+        if extent.width == 0 && extent.height == 0 {
+            // TODO this leads to spinning; could pause rendering until the window is no longer
+            // minimized
+            return;
+        }
+
         unsafe {
+            // TODO make waiting less coarse
             self.device.device_wait_idle().unwrap();
             self.swapchain.destroy(&self.device, &self.swapchain_loader);
         }
 
         self.swapchain = Swapchain::new(
-            &self.window,
             &self.device,
-            self.physical_device,
             &self.swapchain_loader,
-            &self.surface_loader,
             self.surface,
             self.surface_format,
             self.render_pass,
+            extent,
+            surface_capabilities,
         );
     }
 }
@@ -456,22 +472,14 @@ impl Swapchain {
     // TODO refactor
     #[allow(clippy::too_many_arguments)]
     fn new(
-        window: &Window,
         device: &ash::Device,
-        physical_device: vk::PhysicalDevice,
         swapchain_loader: &khr::Swapchain,
-        surface_loader: &khr::Surface,
         surface: vk::SurfaceKHR,
         surface_format: vk::SurfaceFormatKHR,
         render_pass: vk::RenderPass,
+        extent: vk::Extent2D,
+        surface_capabilities: vk::SurfaceCapabilitiesKHR,
     ) -> Self {
-        let surface_capabilities = unsafe {
-            surface_loader
-                .get_physical_device_surface_capabilities(physical_device, surface)
-                .unwrap()
-        };
-        let extent = get_extent(surface_capabilities, window);
-
         let handle = create_swapchain(
             swapchain_loader,
             surface,
@@ -932,6 +940,18 @@ fn create_swapchain(
     unsafe {
         swapchain_loader
             .create_swapchain(&create_info, None)
+            .unwrap()
+    }
+}
+
+fn get_surface_capabilities(
+    surface_loader: &khr::Surface,
+    physical_device: vk::PhysicalDevice,
+    surface: vk::SurfaceKHR,
+) -> vk::SurfaceCapabilitiesKHR {
+    unsafe {
+        surface_loader
+            .get_physical_device_surface_capabilities(physical_device, surface)
             .unwrap()
     }
 }
