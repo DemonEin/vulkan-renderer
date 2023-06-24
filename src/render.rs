@@ -2,8 +2,8 @@ use raw_window_handle::HasRawDisplayHandle;
 use raw_window_handle::HasRawWindowHandle;
 use winit::window::Window;
 
-use memoffset::offset_of;
 use const_str::cstr;
+use memoffset::offset_of;
 
 use ash::extensions::khr;
 use ash::vk;
@@ -435,7 +435,7 @@ impl Drop for Renderer {
             self.vertex_buffer.destroy(&self.device);
 
             for frame_recording in &mut self.frame_recordings {
-                frame_recording.destroy(&self.device);
+                frame_recording.destroy_synchronization_primitives(&self.device);
             }
 
             self.swapchain.destroy(&self.device, &self.swapchain_loader);
@@ -446,6 +446,7 @@ impl Drop for Renderer {
 
             self.device.destroy_render_pass(self.render_pass, None);
 
+            // this frees command buffers
             self.device.destroy_command_pool(self.command_pool, None);
 
             self.device.destroy_device(None);
@@ -465,7 +466,6 @@ struct Swapchain {
 }
 
 impl Swapchain {
-    // TODO refactor
     #[allow(clippy::too_many_arguments)]
     fn new(
         device: &ash::Device,
@@ -496,7 +496,6 @@ impl Swapchain {
         }
     }
 
-    // TODO consider taking ownership of self
     unsafe fn destroy(&mut self, device: &ash::Device, loader: &khr::Swapchain) {
         for framebuffer in &self.framebuffers {
             device.destroy_framebuffer(*framebuffer, None);
@@ -518,9 +517,9 @@ struct FrameRecording {
 }
 
 impl FrameRecording {
-    // TODO make this take ownership of self so it isn't used later
-    // consider mut on self, not needed but it feels like it makes sense
-    unsafe fn destroy(&mut self, device: &ash::Device) {
+    // this doesn't free the command buffer so callers have to make sure
+    // that is done
+    unsafe fn destroy_synchronization_primitives(&mut self, device: &ash::Device) {
         device.destroy_semaphore(self.render_finished_semaphore, None);
         device.destroy_semaphore(self.image_available_semaphore, None);
         device.destroy_fence(self.in_flight_fence, None);
@@ -1108,4 +1107,3 @@ fn create_fence(device: &ash::Device, signaled: bool) -> vk::Fence {
         device.create_fence(&create_info, None).unwrap()
     }
 }
-
