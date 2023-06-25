@@ -269,9 +269,11 @@ impl Renderer {
     pub fn draw_frame(&mut self, position: glm::Vec3, rotation: f32) {
         // TODO investigate vulkan push constants
         let ubo = UniformBufferObject {
-            model: glm::translation(&glm::vec3(0.0, 0.0, 0.0)),
-            view: glm::rotation(rotation, &glm::vec3(0.0, 1.0, 0.0)) * glm::translation(&position),
-            projection: glm::perspective(1.0, std::f32::consts::FRAC_PI_2, 0.0, 1.0),
+            model: AlignedMat4(glm::translation(&glm::vec3(0.0, 0.0, 0.0))),
+            view: AlignedMat4(
+                glm::rotation(rotation, &glm::vec3(0.0, 1.0, 0.0)) * glm::translation(&position),
+            ),
+            projection: AlignedMat4(glm::perspective(1.0, std::f32::consts::FRAC_PI_2, 0.0, 1.0)),
         };
         self.write_ubo(ubo);
 
@@ -1230,13 +1232,17 @@ fn create_fence(device: &ash::Device, signaled: bool) -> vk::Fence {
     }
 }
 
+// vulkan shader alignment requirement
+#[repr(C, align(16))]
+struct AlignedMat4(Mat4);
+
 // if this implemented drop drop may not be called because of the way
 // write_ubo is implemented
-#[repr(C)]
+#[allow(dead_code)]
 pub struct UniformBufferObject {
-    model: Mat4,
-    view: Mat4,
-    projection: Mat4,
+    model: AlignedMat4,
+    view: AlignedMat4,
+    projection: AlignedMat4,
 }
 
 // this only works for the existing UBO object, could modify/abstract
