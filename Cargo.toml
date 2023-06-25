@@ -10,5 +10,6 @@ ash = { version = "0.37", features = ["linked"] }
 ash-window = "0.12"
 raw-window-handle = "0.5"
 winit = "0.28"
+nalgebra-glm = "0.18.0"
 const-str = "0.5"
 memoffset = "0.9"

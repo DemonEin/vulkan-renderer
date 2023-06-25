@@ -8,6 +8,9 @@ use memoffset::offset_of;
 use ash::extensions::khr;
 use ash::vk;
 
+use glm::Mat4;
+use nalgebra_glm as glm;
+
 use std::ffi::c_char;
 
 use crate::util::const_into;
@@ -33,6 +36,8 @@ pub struct Renderer {
     frame_recordings: [FrameRecording; const_into(Renderer::FRAME_RECORDINGS_COUNT)],
     current_frame_recording: usize,
     vertex_buffer: VertexBuffer,
+    descriptor_set_layout: vk::DescriptorSetLayout,
+    descriptor_pool: vk::DescriptorPool,
 }
 
 impl Renderer {
@@ -85,6 +90,19 @@ impl Renderer {
             extent,
             surface_capabilities,
         );
+
+        let uniform_buffers: [_; const_into(Self::FRAME_RECORDINGS_COUNT)] =
+            std::array::from_fn(|_| UniformBuffer::new(&instance, &device, physical_device));
+
+        let descriptor_set_layout = create_descriptor_set_layout(&device);
+        let descriptor_pool = create_descriptor_pool(&device, Self::FRAME_RECORDINGS_COUNT.into());
+        let descriptor_sets = create_descriptor_sets(
+            &device,
+            descriptor_pool,
+            descriptor_set_layout,
+            Self::FRAME_RECORDINGS_COUNT.into(),
+        );
+        configure_descriptor_sets(&device, &descriptor_sets, &uniform_buffers);
 
         // the tut calls this section createGraphicsPipeline
 
@@ -153,6 +171,7 @@ impl Renderer {
             line_width: 1.0,
             cull_mode: vk::CullModeFlags::BACK,
             front_face: vk::FrontFace::CLOCKWISE,
+            //front_face: vk::FrontFace::COUNTER_CLOCKWISE,
             depth_bias_enable: vk::FALSE,
             ..Default::default()
         };
@@ -175,7 +194,7 @@ impl Renderer {
             ..Default::default()
         };
 
-        let pipeline_layout = create_pipeline_layout(&device);
+        let pipeline_layout = create_pipeline_layout(&device, &[descriptor_set_layout]);
 
         let pipeline_info = vk::GraphicsPipelineCreateInfo {
             stage_count: 2,
@@ -213,11 +232,14 @@ impl Renderer {
         let command_buffers =
             create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
 
+        let mut uniform_buffers_iter = uniform_buffers.into_iter();
         let frame_recordings = std::array::from_fn(|index| FrameRecording {
             command_buffer: command_buffers[index],
             image_available_semaphore: create_semaphore(&device),
             render_finished_semaphore: create_semaphore(&device),
             in_flight_fence: create_fence(&device, true),
+            uniform_buffer: uniform_buffers_iter.next().unwrap(),
+            descriptor_set: descriptor_sets[index],
         });
 
         Self {
@@ -239,10 +261,20 @@ impl Renderer {
             frame_recordings,
             current_frame_recording: 0,
             vertex_buffer,
+            descriptor_set_layout,
+            descriptor_pool,
         }
     }
 
-    pub fn draw_frame(&mut self) {
+    pub fn draw_frame(&mut self, position: glm::Vec3, rotation: f32) {
+        // TODO investigate vulkan push constants
+        let ubo = UniformBufferObject {
+            model: glm::translation(&glm::vec3(0.0, 0.0, 0.0)),
+            view: glm::rotation(rotation, &glm::vec3(0.0, 1.0, 0.0)) * glm::translation(&position),
+            projection: glm::perspective(1.0, std::f32::consts::FRAC_PI_2, 0.0, 1.0),
+        };
+        self.write_ubo(ubo);
+
         unsafe {
             let frame_recording = &self.frame_recordings[self.current_frame_recording];
 
@@ -318,7 +350,8 @@ impl Renderer {
 
     fn record_command_buffer(&self, framebuffer: vk::Framebuffer) {
         unsafe {
-            let command_buffer = self.frame_recordings[self.current_frame_recording].command_buffer;
+            let frame_recording = &self.frame_recordings[self.current_frame_recording];
+            let command_buffer = frame_recording.command_buffer;
             let extent = self.swapchain.extent;
 
             let buffer_begin_info = vk::CommandBufferBeginInfo::default();
@@ -372,12 +405,22 @@ impl Renderer {
             self.device.cmd_set_scissor(command_buffer, 0, &scissors);
 
             // these must be the same size
-            let vertex_buffers = [self.vertex_buffer.handle];
+            let vertex_buffers = [self.vertex_buffer.buffer.handle];
             let offsets = [0];
             debug_assert!(vertex_buffers.len() == offsets.len());
 
             self.device
                 .cmd_bind_vertex_buffers(command_buffer, 0, &vertex_buffers, &offsets);
+
+            // I think this is the right spot
+            self.device.cmd_bind_descriptor_sets(
+                command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pipeline_layout,
+                0,
+                &[frame_recording.descriptor_set],
+                &[],
+            );
 
             self.device
                 .cmd_draw(command_buffer, VERTICES.len().try_into().unwrap(), 1, 0, 0);
@@ -386,6 +429,15 @@ impl Renderer {
 
             self.device.end_command_buffer(command_buffer).unwrap();
         };
+    }
+
+    pub fn write_ubo(&mut self, ubo: UniformBufferObject) {
+        unsafe {
+            self.frame_recordings[self.current_frame_recording]
+                .uniform_buffer
+                .ptr
+                .write(ubo);
+        }
     }
 
     // TODO make this not stop all rendering, see the paragraph above the
@@ -435,7 +487,7 @@ impl Drop for Renderer {
             self.vertex_buffer.destroy(&self.device);
 
             for frame_recording in &mut self.frame_recordings {
-                frame_recording.destroy_synchronization_primitives(&self.device);
+                frame_recording.destroy_all_but_pooled(&self.device);
             }
 
             self.swapchain.destroy(&self.device, &self.swapchain_loader);
@@ -443,6 +495,12 @@ impl Drop for Renderer {
             self.device.destroy_pipeline(self.graphics_pipeline, None);
             self.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
+
+            // this destroys descriptor sets
+            self.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device
+                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
 
             self.device.destroy_render_pass(self.render_pass, None);
 
@@ -514,15 +572,19 @@ struct FrameRecording {
     in_flight_fence: vk::Fence,
     image_available_semaphore: vk::Semaphore,
     render_finished_semaphore: vk::Semaphore,
+    uniform_buffer: UniformBuffer,
+    descriptor_set: vk::DescriptorSet,
 }
 
 impl FrameRecording {
-    // this doesn't free the command buffer so callers have to make sure
-    // that is done
-    unsafe fn destroy_synchronization_primitives(&mut self, device: &ash::Device) {
+    // this doesn't free the command buffer and descriptor set (which
+    // will be destroyed when their respective pool is destroyed) so
+    // callers need to make sure that is done
+    unsafe fn destroy_all_but_pooled(&mut self, device: &ash::Device) {
         device.destroy_semaphore(self.render_finished_semaphore, None);
         device.destroy_semaphore(self.image_available_semaphore, None);
         device.destroy_fence(self.in_flight_fence, None);
+        self.uniform_buffer.destroy(device);
     }
 }
 
@@ -576,8 +638,7 @@ impl Vertex {
 }
 
 struct VertexBuffer {
-    handle: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: Buffer,
 }
 
 impl VertexBuffer {
@@ -591,7 +652,7 @@ impl VertexBuffer {
         unsafe {
             let buffer_size = std::mem::size_of_val(&VERTICES).try_into().unwrap();
 
-            let (staging_buffer, staging_buffer_memory) = create_buffer(
+            let mut staging_buffer = Buffer::new(
                 instance,
                 device,
                 physical_device,
@@ -604,17 +665,17 @@ impl VertexBuffer {
 
             let map_ptr = device
                 .map_memory(
-                    staging_buffer_memory,
+                    staging_buffer.memory,
                     0,
                     buffer_size,
                     vk::MemoryMapFlags::empty(),
                 )
                 .unwrap();
             let map_ptr = std::mem::transmute::<_, *mut [Vertex; 3]>(map_ptr);
-            *map_ptr = VERTICES;
-            device.unmap_memory(staging_buffer_memory);
+            map_ptr.write(VERTICES);
+            device.unmap_memory(staging_buffer.memory);
 
-            let (vertex_buffer, vertex_buffer_memory) = create_buffer(
+            let mut vertex_buffer = Buffer::new(
                 instance,
                 device,
                 physical_device,
@@ -623,144 +684,196 @@ impl VertexBuffer {
                 vk::MemoryPropertyFlags::DEVICE_LOCAL,
             );
 
-            copy_buffer(
-                staging_buffer,
-                vertex_buffer,
+            Buffer::copy(
+                &mut staging_buffer,
+                &mut vertex_buffer,
                 buffer_size,
                 device,
                 command_pool,
                 queue,
             );
 
-            device.destroy_buffer(staging_buffer, None);
-            device.free_memory(staging_buffer_memory, None);
+            staging_buffer.destroy(device);
 
             Self {
-                handle: vertex_buffer,
-                memory: vertex_buffer_memory,
+                buffer: vertex_buffer,
             }
         }
     }
 
-    unsafe fn destroy(&self, device: &ash::Device) {
+    unsafe fn destroy(&mut self, device: &ash::Device) {
+        self.buffer.destroy(device);
+    }
+}
+
+struct UniformBuffer {
+    buffer: Buffer,
+    ptr: *mut UniformBufferObject,
+}
+
+impl UniformBuffer {
+    fn new(
+        instance: &ash::Instance,
+        device: &ash::Device,
+        physical_device: vk::PhysicalDevice,
+    ) -> Self {
+        unsafe {
+            let buffer_size: vk::DeviceSize = std::mem::size_of::<UniformBufferObject>()
+                .try_into()
+                .unwrap();
+            let buffer = Buffer::new(
+                instance,
+                device,
+                physical_device,
+                buffer_size,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            );
+
+            let ptr: *mut std::ffi::c_void = device
+                .map_memory(buffer.memory, 0, buffer_size, vk::MemoryMapFlags::empty())
+                .unwrap();
+            let ptr: *mut UniformBufferObject = std::mem::transmute(ptr);
+
+            Self { buffer, ptr }
+        }
+    }
+
+    unsafe fn destroy(&mut self, device: &ash::Device) {
+        self.buffer.destroy(device);
+    }
+}
+
+struct Buffer {
+    handle: vk::Buffer,
+    memory: vk::DeviceMemory,
+}
+
+impl Buffer {
+    fn new(
+        instance: &ash::Instance,
+        device: &ash::Device,
+        physical_device: vk::PhysicalDevice,
+        size: vk::DeviceSize,
+        usage: vk::BufferUsageFlags,
+        properties: vk::MemoryPropertyFlags,
+    ) -> Self {
+        unsafe {
+            let buffer_create_info = vk::BufferCreateInfo {
+                size,
+                usage,
+                sharing_mode: vk::SharingMode::EXCLUSIVE,
+                ..Default::default()
+            };
+
+            let handle = device.create_buffer(&buffer_create_info, None).unwrap();
+
+            let memory_requirements = device.get_buffer_memory_requirements(handle);
+
+            let memory_allocate_info = vk::MemoryAllocateInfo {
+                allocation_size: memory_requirements.size,
+                memory_type_index: Buffer::get_memory_type_index(
+                    instance,
+                    physical_device,
+                    memory_requirements.memory_type_bits,
+                    properties,
+                ),
+                ..Default::default()
+            };
+            // TODO consider using vulkan memory allocator https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+            let memory = device.allocate_memory(&memory_allocate_info, None).unwrap();
+
+            device.bind_buffer_memory(handle, memory, 0).unwrap();
+
+            Self { handle, memory }
+        }
+    }
+
+    unsafe fn destroy(&mut self, device: &ash::Device) {
         device.destroy_buffer(self.handle, None);
         device.free_memory(self.memory, None);
     }
-}
 
-fn create_buffer(
-    instance: &ash::Instance,
-    device: &ash::Device,
-    physical_device: vk::PhysicalDevice,
-    size: vk::DeviceSize,
-    usage: vk::BufferUsageFlags,
-    properties: vk::MemoryPropertyFlags,
-) -> (vk::Buffer, vk::DeviceMemory) {
-    unsafe {
-        let buffer_create_info = vk::BufferCreateInfo {
-            size,
-            usage,
-            sharing_mode: vk::SharingMode::EXCLUSIVE,
-            ..Default::default()
-        };
-
-        let handle = device.create_buffer(&buffer_create_info, None).unwrap();
-
-        let memory_requirements = device.get_buffer_memory_requirements(handle);
-
-        let memory_allocate_info = vk::MemoryAllocateInfo {
-            allocation_size: memory_requirements.size,
-            memory_type_index: get_memory_type_index(
-                instance,
-                physical_device,
-                memory_requirements.memory_type_bits,
-                properties,
-            ),
-            ..Default::default()
-        };
-        // TODO consider using vulkan memory allocator https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
-        let memory = device.allocate_memory(&memory_allocate_info, None).unwrap();
-
-        device.bind_buffer_memory(handle, memory, 0).unwrap();
-
-        (handle, memory)
-    }
-}
-
-fn get_memory_type_index(
-    instance: &ash::Instance,
-    physical_device: vk::PhysicalDevice,
-    memory_type_bits: u32,
-    properties: vk::MemoryPropertyFlags,
-) -> u32 {
-    unsafe {
-        let physical_device_memory_properties =
-            instance.get_physical_device_memory_properties(physical_device);
-        for index in 0..physical_device_memory_properties.memory_type_count {
-            if memory_type_bits & (1 << index) != 0
-                && physical_device_memory_properties.memory_types[usize::try_from(index).unwrap()]
+    fn get_memory_type_index(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        memory_type_bits: u32,
+        properties: vk::MemoryPropertyFlags,
+    ) -> u32 {
+        unsafe {
+            let physical_device_memory_properties =
+                instance.get_physical_device_memory_properties(physical_device);
+            for index in 0..physical_device_memory_properties.memory_type_count {
+                if memory_type_bits & (1 << index) != 0
+                    && physical_device_memory_properties.memory_types
+                        [usize::try_from(index).unwrap()]
                     .property_flags
-                    & properties
-                    == properties
-            {
-                return index;
+                        & properties
+                        == properties
+                {
+                    return index;
+                }
             }
+            panic!();
         }
-        panic!();
     }
-}
 
-fn copy_buffer(
-    source: vk::Buffer,
-    destination: vk::Buffer,
-    size: vk::DeviceSize,
-    device: &ash::Device,
-    command_pool: vk::CommandPool,
-    queue: vk::Queue,
-) {
-    unsafe {
-        // TODO do this with a command pool with VK_COMMAND_POOL_CREATE_TRNSIENT_BIT
+    fn copy(
+        source: &mut Buffer,
+        destination: &mut Buffer,
+        size: vk::DeviceSize,
+        device: &ash::Device,
+        command_pool: vk::CommandPool,
+        queue: vk::Queue,
+    ) {
+        unsafe {
+            // TODO do this with a command pool with VK_COMMAND_POOL_CREATE_TRNSIENT_BIT
+            let allocate_info = vk::CommandBufferAllocateInfo {
+                level: vk::CommandBufferLevel::PRIMARY,
+                command_pool,
+                command_buffer_count: 1,
+                ..Default::default()
+            };
 
-        let allocate_info = vk::CommandBufferAllocateInfo {
-            level: vk::CommandBufferLevel::PRIMARY,
-            command_pool,
-            command_buffer_count: 1,
-            ..Default::default()
-        };
+            let command_buffer = device.allocate_command_buffers(&allocate_info).unwrap()[0];
 
-        let command_buffer = device.allocate_command_buffers(&allocate_info).unwrap()[0];
+            let begin_info = vk::CommandBufferBeginInfo {
+                flags: vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
+                ..Default::default()
+            };
 
-        let begin_info = vk::CommandBufferBeginInfo {
-            flags: vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
-            ..Default::default()
-        };
+            device
+                .begin_command_buffer(command_buffer, &begin_info)
+                .unwrap();
 
-        device
-            .begin_command_buffer(command_buffer, &begin_info)
-            .unwrap();
+            let copy_region = vk::BufferCopy {
+                size,
+                ..Default::default()
+            };
 
-        let copy_region = vk::BufferCopy {
-            size,
-            ..Default::default()
-        };
+            device.cmd_copy_buffer(
+                command_buffer,
+                source.handle,
+                destination.handle,
+                &[copy_region],
+            );
 
-        device.cmd_copy_buffer(command_buffer, source, destination, &[copy_region]);
+            device.end_command_buffer(command_buffer).unwrap();
 
-        device.end_command_buffer(command_buffer).unwrap();
+            let submit_info = vk::SubmitInfo {
+                command_buffer_count: 1,
+                p_command_buffers: &command_buffer,
+                ..Default::default()
+            };
 
-        let submit_info = vk::SubmitInfo {
-            command_buffer_count: 1,
-            p_command_buffers: &command_buffer,
-            ..Default::default()
-        };
+            device
+                .queue_submit(queue, &[submit_info], vk::Fence::null())
+                .unwrap();
+            // TODO make this less coarse, use fence
+            device.queue_wait_idle(queue).unwrap();
 
-        device
-            .queue_submit(queue, &[submit_info], vk::Fence::null())
-            .unwrap();
-        // TODO make this less coarse, use fence
-        device.queue_wait_idle(queue).unwrap();
-
-        device.free_command_buffers(command_pool, &[command_buffer]);
+            device.free_command_buffers(command_pool, &[command_buffer]);
+        }
     }
 }
 
@@ -982,9 +1095,18 @@ fn create_shader_module(device: &ash::Device, bytecode: &[u32]) -> vk::ShaderMod
     unsafe { device.create_shader_module(&create_info, None).unwrap() }
 }
 
-fn create_pipeline_layout(device: &ash::Device) -> vk::PipelineLayout {
-    let create_info = vk::PipelineLayoutCreateInfo::default();
-    unsafe { device.create_pipeline_layout(&create_info, None).unwrap() }
+fn create_pipeline_layout(
+    device: &ash::Device,
+    descriptor_set_layouts: &[vk::DescriptorSetLayout],
+) -> vk::PipelineLayout {
+    unsafe {
+        let create_info = vk::PipelineLayoutCreateInfo {
+            set_layout_count: descriptor_set_layouts.len().try_into().unwrap(),
+            p_set_layouts: descriptor_set_layouts.as_ptr(),
+            ..Default::default()
+        };
+        device.create_pipeline_layout(&create_info, None).unwrap()
+    }
 }
 
 fn create_render_pass(device: &ash::Device, format: vk::Format) -> vk::RenderPass {
@@ -1105,5 +1227,103 @@ fn create_fence(device: &ash::Device, signaled: bool) -> vk::Fence {
         };
 
         device.create_fence(&create_info, None).unwrap()
+    }
+}
+
+// if this implemented drop drop may not be called because of the way
+// write_ubo is implemented
+#[repr(C)]
+pub struct UniformBufferObject {
+    model: Mat4,
+    view: Mat4,
+    projection: Mat4,
+}
+
+// this only works for the existing UBO object, could modify/abstract
+fn create_descriptor_set_layout(device: &ash::Device) -> vk::DescriptorSetLayout {
+    unsafe {
+        let layout_binding = vk::DescriptorSetLayoutBinding {
+            binding: 0,
+            descriptor_type: vk::DescriptorType::UNIFORM_BUFFER,
+            descriptor_count: 1,
+            stage_flags: vk::ShaderStageFlags::VERTEX,
+            ..Default::default()
+        };
+        let create_info = vk::DescriptorSetLayoutCreateInfo {
+            binding_count: 1,
+            p_bindings: &layout_binding,
+            ..Default::default()
+        };
+        device
+            .create_descriptor_set_layout(&create_info, None)
+            .unwrap()
+    }
+}
+
+fn create_descriptor_pool(device: &ash::Device, max_sets: u32) -> vk::DescriptorPool {
+    unsafe {
+        let pool_size = vk::DescriptorPoolSize {
+            ty: vk::DescriptorType::UNIFORM_BUFFER,
+            // this requires that descriptor sets use at most 1 uniform buffer descriptor
+            descriptor_count: max_sets,
+        };
+        let create_info = vk::DescriptorPoolCreateInfo {
+            pool_size_count: 1,
+            p_pool_sizes: &pool_size,
+            max_sets,
+            ..Default::default()
+        };
+        device.create_descriptor_pool(&create_info, None).unwrap()
+    }
+}
+
+fn create_descriptor_sets(
+    device: &ash::Device,
+    descriptor_pool: vk::DescriptorPool,
+    layout: vk::DescriptorSetLayout,
+    count: u32,
+) -> Vec<vk::DescriptorSet> {
+    unsafe {
+        let layouts = vec![layout; count.try_into().unwrap()];
+        let allocate_info = vk::DescriptorSetAllocateInfo {
+            descriptor_pool,
+            descriptor_set_count: count,
+            p_set_layouts: layouts.as_ptr(),
+            ..Default::default()
+        };
+        device.allocate_descriptor_sets(&allocate_info).unwrap()
+    }
+}
+
+fn configure_descriptor_sets(
+    device: &ash::Device,
+    descriptor_sets: &[vk::DescriptorSet],
+    uniform_buffers: &[UniformBuffer],
+) {
+    debug_assert!(descriptor_sets.len() == uniform_buffers.len());
+    let len = descriptor_sets.len();
+
+    unsafe {
+        let mut buffer_infos: Vec<vk::DescriptorBufferInfo> = Vec::with_capacity(len);
+        let mut write_descriptor_sets: Vec<vk::WriteDescriptorSet> = Vec::with_capacity(len);
+
+        for i in 0..len {
+            buffer_infos.push(vk::DescriptorBufferInfo {
+                buffer: uniform_buffers[i].buffer.handle,
+                offset: 0,
+                range: vk::WHOLE_SIZE,
+            });
+            write_descriptor_sets.push(vk::WriteDescriptorSet {
+                dst_set: descriptor_sets[i],
+                dst_binding: 0,
+                dst_array_element: 0,
+                descriptor_type: vk::DescriptorType::UNIFORM_BUFFER,
+                descriptor_count: 1,
+                p_buffer_info: &buffer_infos[i],
+                ..Default::default()
+            });
+        }
+
+        device.update_descriptor_sets(&write_descriptor_sets, &[]);
     }
 }
