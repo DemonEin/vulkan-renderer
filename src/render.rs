@@ -270,7 +270,12 @@ impl Renderer {
     pub fn draw_frame(&mut self, camera_position: &glm::Vec3, camera_rotation: &glm::Quat) {
         // TODO investigate vulkan push constants
 
-        let mut projection = glm::perspective_rh_zo(1.0, std::f32::consts::FRAC_PI_2, 0.01, 10.0);
+        let mut projection = glm::perspective_rh_zo(
+            self.swapchain.extent.width as f32 / self.swapchain.extent.height as f32,
+            std::f32::consts::FRAC_PI_2,
+            0.01,
+            10.0,
+        );
         // to convert to vulkan framebuffer coordinates
         projection[(1, 1)] *= -1.0;
 
