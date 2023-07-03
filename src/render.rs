@@ -17,7 +17,8 @@ use crate::util::const_into;
 use crate::APP_NAME;
 
 pub struct Renderer {
-    window: Window,
+    // TODO make not pub
+    pub window: Window,
     #[allow(dead_code)]
     entry: ash::Entry,
     instance: ash::Instance,
@@ -266,14 +267,21 @@ impl Renderer {
         }
     }
 
-    pub fn draw_frame(&mut self, position: glm::Vec3, rotation: f32) {
+    pub fn draw_frame(&mut self, camera_position: &glm::Vec3, camera_rotation: &glm::Quat) {
         // TODO investigate vulkan push constants
+
+        let mut projection = glm::perspective_rh_zo(1.0, std::f32::consts::FRAC_PI_2, 0.01, 10.0);
+        // to convert to vulkan framebuffer coordinates
+        projection[(1, 1)] *= -1.0;
+
         let ubo = UniformBufferObject {
-            model: AlignedMat4(glm::translation(&glm::vec3(0.0, 0.0, 0.0))),
+            model: AlignedMat4(glm::translation(&glm::vec3(0.0, 0.0, -3.0))),
+            // TODO make simpler
             view: AlignedMat4(
-                glm::rotation(rotation, &glm::vec3(0.0, 1.0, 0.0)) * glm::translation(&position),
+                glm::quat_to_mat4(&glm::quat_inverse(camera_rotation))
+                    * glm::translation(&-camera_position),
             ),
-            projection: AlignedMat4(glm::perspective(1.0, std::f32::consts::FRAC_PI_2, 0.0, 1.0)),
+            projection: AlignedMat4(projection),
         };
         self.write_ubo(ubo);
 
@@ -594,15 +602,15 @@ struct Vector<const N: usize>([f32; N]);
 
 const VERTICES: [Vertex; 3] = [
     Vertex {
-        position: Vector([0.0, -0.5]),
+        position: Vector([0.0, 0.5]),
         color: Vector([1.0, 0.0, 0.0]),
     },
     Vertex {
-        position: Vector([0.5, 0.5]),
+        position: Vector([0.5, -0.5]),
         color: Vector([0.0, 1.0, 0.0]),
     },
     Vertex {
-        position: Vector([-0.5, 0.5]),
+        position: Vector([-0.5, -0.5]),
         color: Vector([0.0, 0.0, 1.0]),
     },
 ];
