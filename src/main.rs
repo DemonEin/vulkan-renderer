@@ -29,7 +29,7 @@ fn main() {
     let mut frame_count = 0;
     let mut frame_count_time = std::time::SystemTime::now();
 
-    let mut camera_position = glm::vec3(0.0, 0.0, 0.0);
+    let mut camera_position = glm::vec3(0.0, 0.0, 1.0);
     let mut camera_horizontal_rotation: f32 = 0.0;
     let mut camera_vertical_rotation: f32 = 0.0;
     let mut camera_rotation: glm::Quat = glm::quat_identity();

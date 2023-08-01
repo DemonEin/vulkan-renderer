@@ -37,6 +37,7 @@ pub struct Renderer {
     frame_recordings: [FrameRecording; const_into(Renderer::FRAME_RECORDINGS_COUNT)],
     current_frame_recording: usize,
     vertex_buffer: VertexBuffer,
+    index_buffer: IndexBuffer,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
 }
@@ -230,6 +231,9 @@ impl Renderer {
         let vertex_buffer =
             VertexBuffer::new(&instance, &device, physical_device, command_pool, queue);
 
+        let index_buffer =
+            IndexBuffer::new(&instance, &device, physical_device, command_pool, queue);
+
         let command_buffers =
             create_command_buffers(&device, command_pool, Self::FRAME_RECORDINGS_COUNT.into());
 
@@ -262,6 +266,7 @@ impl Renderer {
             frame_recordings,
             current_frame_recording: 0,
             vertex_buffer,
+            index_buffer,
             descriptor_set_layout,
             descriptor_pool,
         }
@@ -280,7 +285,7 @@ impl Renderer {
         projection[(1, 1)] *= -1.0;
 
         let ubo = UniformBufferObject {
-            model: AlignedMat4(glm::translation(&glm::vec3(0.0, 0.0, -3.0))),
+            model: AlignedMat4(glm::translation(&glm::vec3(0.0, 0.0, 0.0))),
             // TODO make simpler
             view: AlignedMat4(
                 glm::quat_to_mat4(&glm::quat_inverse(camera_rotation))
@@ -427,6 +432,13 @@ impl Renderer {
             self.device
                 .cmd_bind_vertex_buffers(command_buffer, 0, &vertex_buffers, &offsets);
 
+            self.device.cmd_bind_index_buffer(
+                command_buffer,
+                self.index_buffer.buffer.handle,
+                0,
+                vk::IndexType::UINT16,
+            );
+
             // I think this is the right spot
             self.device.cmd_bind_descriptor_sets(
                 command_buffer,
@@ -437,8 +449,14 @@ impl Renderer {
                 &[],
             );
 
-            self.device
-                .cmd_draw(command_buffer, VERTICES.len().try_into().unwrap(), 1, 0, 0);
+            self.device.cmd_draw_indexed(
+                command_buffer,
+                VERTEX_INDICES.len().try_into().unwrap(),
+                1,
+                0,
+                0,
+                0,
+            );
 
             self.device.cmd_end_render_pass(command_buffer);
 
@@ -500,6 +518,7 @@ impl Drop for Renderer {
             self.device.device_wait_idle().unwrap();
 
             self.vertex_buffer.destroy(&self.device);
+            self.index_buffer.destroy(&self.device);
 
             for frame_recording in &mut self.frame_recordings {
                 frame_recording.destroy_all_but_pooled(&self.device);
@@ -605,9 +624,9 @@ impl FrameRecording {
 
 struct Vector<const N: usize>([f32; N]);
 
-const VERTICES: [Vertex; 3] = [
+const VERTICES: [Vertex; 4] = [
     Vertex {
-        position: Vector([0.0, 0.5]),
+        position: Vector([-0.5, -0.5]),
         color: Vector([1.0, 0.0, 0.0]),
     },
     Vertex {
@@ -615,10 +634,17 @@ const VERTICES: [Vertex; 3] = [
         color: Vector([0.0, 1.0, 0.0]),
     },
     Vertex {
-        position: Vector([-0.5, -0.5]),
+        position: Vector([0.5, 0.5]),
         color: Vector([0.0, 0.0, 1.0]),
     },
+    Vertex {
+        position: Vector([-0.5, 0.5]),
+        color: Vector([1.0, 1.0, 1.0]),
+    },
 ];
+
+// this item type and size cannot be trivially changed
+const VERTEX_INDICES: [u16; 6] = [2, 1, 0, 0, 3, 2];
 
 struct Vertex {
     position: Vector<2>,
@@ -686,7 +712,7 @@ impl VertexBuffer {
                     vk::MemoryMapFlags::empty(),
                 )
                 .unwrap();
-            let map_ptr = std::mem::transmute::<_, *mut [Vertex; 3]>(map_ptr);
+            let map_ptr = std::mem::transmute::<_, *mut [Vertex; 4]>(map_ptr);
             map_ptr.write(VERTICES);
             device.unmap_memory(staging_buffer.memory);
 
@@ -716,6 +742,77 @@ impl VertexBuffer {
         }
     }
 
+    unsafe fn destroy(&mut self, device: &ash::Device) {
+        self.buffer.destroy(device);
+    }
+}
+
+struct IndexBuffer {
+    buffer: Buffer,
+}
+
+// TODO refactor, dedup with VertexBuffer::new
+impl IndexBuffer {
+    fn new(
+        instance: &ash::Instance,
+        device: &ash::Device,
+        physical_device: vk::PhysicalDevice,
+        command_pool: vk::CommandPool,
+        queue: vk::Queue,
+    ) -> Self {
+        unsafe {
+            let buffer_size = std::mem::size_of_val(&VERTEX_INDICES).try_into().unwrap();
+
+            let mut staging_buffer = Buffer::new(
+                instance,
+                device,
+                physical_device,
+                buffer_size,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                vk::MemoryPropertyFlags::HOST_VISIBLE
+                    // could be faster see "Vertex buffer creation section TODO
+                    | vk::MemoryPropertyFlags::HOST_COHERENT,
+            );
+
+            let map_ptr = device
+                .map_memory(
+                    staging_buffer.memory,
+                    0,
+                    buffer_size,
+                    vk::MemoryMapFlags::empty(),
+                )
+                .unwrap();
+            let map_ptr = std::mem::transmute::<_, *mut [u16; 6]>(map_ptr);
+            map_ptr.write(VERTEX_INDICES);
+            device.unmap_memory(staging_buffer.memory);
+
+            let mut index_buffer = Buffer::new(
+                instance,
+                device,
+                physical_device,
+                buffer_size,
+                vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::INDEX_BUFFER,
+                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            );
+
+            Buffer::copy(
+                &mut staging_buffer,
+                &mut index_buffer,
+                buffer_size,
+                device,
+                command_pool,
+                queue,
+            );
+
+            staging_buffer.destroy(device);
+
+            Self {
+                buffer: index_buffer,
+            }
+        }
+    }
+
+    // TODO dedup as well
     unsafe fn destroy(&mut self, device: &ash::Device) {
         self.buffer.destroy(device);
     }
