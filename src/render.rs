@@ -1107,8 +1107,14 @@ fn create_swapchain(
     surface_capabilities: vk::SurfaceCapabilitiesKHR,
     surface_format: vk::SurfaceFormatKHR,
 ) -> vk::SwapchainKHR {
-    let min_image_count = surface_capabilities.min_image_count + 1;
-    assert!(min_image_count <= surface_capabilities.max_image_count);
+    let mut min_image_count = surface_capabilities.min_image_count + 1;
+    if min_image_count > surface_capabilities.max_image_count {
+        min_image_count = surface_capabilities.min_image_count;
+    }
+    assert!(
+        surface_capabilities.max_image_count == 0
+            || min_image_count <= surface_capabilities.max_image_count
+    );
 
     let create_info = vk::SwapchainCreateInfoKHR {
         min_image_count,
