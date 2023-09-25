@@ -198,6 +198,11 @@ impl Renderer {
 
         let pipeline_layout = create_pipeline_layout(&device, &[descriptor_set_layout]);
 
+        let multisample_create_info = vk::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: vk::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
+
         let pipeline_info = vk::GraphicsPipelineCreateInfo {
             stage_count: 2,
             p_stages: shader_stages.as_ptr(),
@@ -205,7 +210,7 @@ impl Renderer {
             p_input_assembly_state: &input_assembly,
             p_viewport_state: &viewport_state,
             p_rasterization_state: &rasterizer_create_info,
-            // mutisampling would go here
+            p_multisample_state: &multisample_create_info,
             // stencil
             p_color_blend_state: &color_blending,
             p_dynamic_state: &dynamic_state,
