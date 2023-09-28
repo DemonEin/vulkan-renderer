@@ -1,1 +1,0 @@
-cargo.exe run
