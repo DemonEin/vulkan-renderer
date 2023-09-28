@@ -108,8 +108,9 @@ impl Renderer {
 
         // the tut calls this section createGraphicsPipeline
 
-        let vertex_shader_code = std::fs::read("shaders/vert.spv").unwrap();
-        let fragment_shader_code = std::fs::read("shaders/frag.spv").unwrap();
+        // using OUT_DIR here can cause recompilation when running the build script, I think anyway
+        let vertex_shader_code = std::fs::read(concat!(env!("OUT_DIR"), "/shader.vert")).unwrap();
+        let fragment_shader_code = std::fs::read(concat!(env!("OUT_DIR"), "/shader.frag")).unwrap();
         let vertex_shader_code = bytes_to_u32_slice(vertex_shader_code.as_slice()).unwrap();
         let fragment_shader_code = bytes_to_u32_slice(fragment_shader_code.as_slice()).unwrap();
 
