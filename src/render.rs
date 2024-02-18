@@ -11,6 +11,8 @@ use ash::vk;
 use glm::Mat4;
 use nalgebra_glm as glm;
 
+use image::io::Reader as ImageReader;
+
 use std::ffi::c_char;
 
 use crate::util::const_into;
@@ -40,6 +42,9 @@ pub struct Renderer {
     index_buffer: IndexBuffer,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,
+    texture_image: Image,
+    texture_image_view: vk::ImageView,
+    texture_sampler: vk::Sampler,
 }
 
 impl Renderer {
@@ -104,7 +109,6 @@ impl Renderer {
             descriptor_set_layout,
             Self::FRAME_RECORDINGS_COUNT.into(),
         );
-        configure_descriptor_sets(&device, &descriptor_sets, &uniform_buffers);
 
         // the tut calls this section createGraphicsPipeline
 
@@ -234,6 +238,12 @@ impl Renderer {
 
         let command_pool = create_command_pool(&device, queue_family_index);
 
+        let texture_image = create_texture_image(&instance, &device, queue, command_pool, physical_device);
+        let texture_image_view = create_texture_image_view(&device, texture_image.handle);
+        let texture_sampler = create_texture_sampler(&instance, physical_device, &device);
+
+        configure_descriptor_sets(&device, &descriptor_sets, &uniform_buffers, texture_image_view, texture_sampler);
+
         let vertex_buffer =
             VertexBuffer::new(&instance, &device, physical_device, command_pool, queue);
 
@@ -275,6 +285,9 @@ impl Renderer {
             index_buffer,
             descriptor_set_layout,
             descriptor_pool,
+            texture_image,
+            texture_image_view,
+            texture_sampler,
         }
     }
 
@@ -532,6 +545,10 @@ impl Drop for Renderer {
 
             self.swapchain.destroy(&self.device, &self.swapchain_loader);
 
+            self.device.destroy_sampler(self.texture_sampler, None);
+            self.device.destroy_image_view(self.texture_image_view, None);
+            self.texture_image.destroy(&self.device);
+
             self.device.destroy_pipeline(self.graphics_pipeline, None);
             self.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
@@ -634,18 +651,22 @@ const VERTICES: [Vertex; 4] = [
     Vertex {
         position: Vector([-0.5, -0.5]),
         color: Vector([1.0, 0.0, 0.0]),
+        texture_coordinates: Vector([0.0, 1.0]),
     },
     Vertex {
         position: Vector([0.5, -0.5]),
         color: Vector([0.0, 1.0, 0.0]),
+        texture_coordinates: Vector([1.0, 1.0]),
     },
     Vertex {
         position: Vector([0.5, 0.5]),
         color: Vector([0.0, 0.0, 1.0]),
+        texture_coordinates: Vector([1.0, 0.0]),
     },
     Vertex {
         position: Vector([-0.5, 0.5]),
         color: Vector([1.0, 1.0, 1.0]),
+        texture_coordinates: Vector([0.0, 0.0]),
     },
 ];
 
@@ -655,6 +676,7 @@ const VERTEX_INDICES: [u16; 6] = [2, 1, 0, 0, 3, 2];
 struct Vertex {
     position: Vector<2>,
     color: Vector<3>,
+    texture_coordinates: Vector<2>,
 }
 
 impl Vertex {
@@ -666,7 +688,7 @@ impl Vertex {
         }
     }
 
-    fn get_attribute_descriptions() -> [vk::VertexInputAttributeDescription; 2] {
+    fn get_attribute_descriptions() -> [vk::VertexInputAttributeDescription; 3] {
         [
             vk::VertexInputAttributeDescription {
                 binding: 0,
@@ -679,6 +701,12 @@ impl Vertex {
                 location: 1,
                 format: vk::Format::R32G32B32_SFLOAT,
                 offset: offset_of!(Self, color).try_into().unwrap(),
+            },
+            vk::VertexInputAttributeDescription {
+                binding: 0,
+                location: 2,
+                format: vk::Format::R32G32_SFLOAT,
+                offset: offset_of!(Self, texture_coordinates).try_into().unwrap(),
             },
         ]
     }
@@ -946,23 +974,7 @@ impl Buffer {
     ) {
         unsafe {
             // TODO do this with a command pool with VK_COMMAND_POOL_CREATE_TRNSIENT_BIT
-            let allocate_info = vk::CommandBufferAllocateInfo {
-                level: vk::CommandBufferLevel::PRIMARY,
-                command_pool,
-                command_buffer_count: 1,
-                ..Default::default()
-            };
-
-            let command_buffer = device.allocate_command_buffers(&allocate_info).unwrap()[0];
-
-            let begin_info = vk::CommandBufferBeginInfo {
-                flags: vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
-                ..Default::default()
-            };
-
-            device
-                .begin_command_buffer(command_buffer, &begin_info)
-                .unwrap();
+            let command_buffer = BegunOneTimeCommandBuffer::new(device, command_pool);
 
             let copy_region = vk::BufferCopy {
                 size,
@@ -970,27 +982,13 @@ impl Buffer {
             };
 
             device.cmd_copy_buffer(
-                command_buffer,
+                command_buffer.handle,
                 source.handle,
                 destination.handle,
                 &[copy_region],
             );
 
-            device.end_command_buffer(command_buffer).unwrap();
-
-            let submit_info = vk::SubmitInfo {
-                command_buffer_count: 1,
-                p_command_buffers: &command_buffer,
-                ..Default::default()
-            };
-
-            device
-                .queue_submit(queue, &[submit_info], vk::Fence::null())
-                .unwrap();
-            // TODO make this less coarse, use fence
-            device.queue_wait_idle(queue).unwrap();
-
-            device.free_command_buffers(command_pool, &[command_buffer]);
+            command_buffer.submit(device, queue, command_pool);
         }
     }
 }
@@ -1043,6 +1041,7 @@ fn create_instance(
 
 fn device_is_suitable(_device: &vk::PhysicalDevice) -> bool {
     // TODO complete
+    // also do supported needed vk::PhysicalDeviceFeatures, such as samplerAnisotropy
     true
 }
 
@@ -1095,12 +1094,19 @@ fn create_logical_device(
         p_queue_priorities: priorities.as_ptr(),
         ..Default::default()
     };
+
+    let enabled_features = vk::PhysicalDeviceFeatures {
+        sampler_anisotropy: vk::TRUE,
+        ..Default::default()
+    };
+
     // let queue_create_info = queue_info;
     let device_create_info = vk::DeviceCreateInfo {
         p_queue_create_infos: &queue_create_info,
         queue_create_info_count: 1,
         pp_enabled_extension_names: &khr::Swapchain::name().as_ptr(),
         enabled_extension_count: 1,
+        p_enabled_features: &enabled_features,
         ..Default::default()
     };
     unsafe { instance.create_device(*device, &device_create_info, None) }
@@ -1189,22 +1195,7 @@ fn create_image_views(
 ) -> Vec<vk::ImageView> {
     let mut image_views = Vec::with_capacity(swapchain_images.len());
     for image in swapchain_images {
-        let create_info = vk::ImageViewCreateInfo {
-            image,
-            view_type: vk::ImageViewType::TYPE_2D,
-            format: image_format,
-            subresource_range: vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: 0,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            },
-            // default ComponentMapping is all identity
-            ..Default::default()
-        };
-        let image_view = unsafe { device.create_image_view(&create_info, None).unwrap() };
-        image_views.push(image_view);
+        image_views.push(create_image_view(device, image, image_format));
     }
     image_views
 }
@@ -1370,16 +1361,27 @@ pub struct UniformBufferObject {
 // this only works for the existing UBO object, could modify/abstract
 fn create_descriptor_set_layout(device: &ash::Device) -> vk::DescriptorSetLayout {
     unsafe {
-        let layout_binding = vk::DescriptorSetLayoutBinding {
+        let ubo_layout_binding = vk::DescriptorSetLayoutBinding {
             binding: 0,
             descriptor_type: vk::DescriptorType::UNIFORM_BUFFER,
             descriptor_count: 1,
             stage_flags: vk::ShaderStageFlags::VERTEX,
             ..Default::default()
         };
+
+        let sampler_layout_binding = vk::DescriptorSetLayoutBinding {
+            binding: 1,
+            descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+            descriptor_count: 1,
+            stage_flags: vk::ShaderStageFlags::FRAGMENT,
+            ..Default::default()
+        };
+
+        let bindings = [ubo_layout_binding, sampler_layout_binding];
+
         let create_info = vk::DescriptorSetLayoutCreateInfo {
-            binding_count: 1,
-            p_bindings: &layout_binding,
+            binding_count: bindings.len().try_into().unwrap(),
+            p_bindings: bindings.as_ptr(),
             ..Default::default()
         };
         device
@@ -1390,14 +1392,20 @@ fn create_descriptor_set_layout(device: &ash::Device) -> vk::DescriptorSetLayout
 
 fn create_descriptor_pool(device: &ash::Device, max_sets: u32) -> vk::DescriptorPool {
     unsafe {
-        let pool_size = vk::DescriptorPoolSize {
+        let pool_sizes = [vk::DescriptorPoolSize {
             ty: vk::DescriptorType::UNIFORM_BUFFER,
             // this requires that descriptor sets use at most 1 uniform buffer descriptor
             descriptor_count: max_sets,
-        };
+        },
+        vk::DescriptorPoolSize {
+            ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+            descriptor_count: max_sets,
+        }];
+
+        // TODO consider enabling best practice validation
         let create_info = vk::DescriptorPoolCreateInfo {
-            pool_size_count: 1,
-            p_pool_sizes: &pool_size,
+            pool_size_count: pool_sizes.len().try_into().unwrap(),
+            p_pool_sizes: pool_sizes.as_ptr(),
             max_sets,
             ..Default::default()
         };
@@ -1427,12 +1435,15 @@ fn configure_descriptor_sets(
     device: &ash::Device,
     descriptor_sets: &[vk::DescriptorSet],
     uniform_buffers: &[UniformBuffer],
+    image_view: vk::ImageView,
+    sampler: vk::Sampler,
 ) {
     debug_assert!(descriptor_sets.len() == uniform_buffers.len());
     let len = descriptor_sets.len();
 
     unsafe {
         let mut buffer_infos: Vec<vk::DescriptorBufferInfo> = Vec::with_capacity(len);
+        let mut image_infos: Vec<vk::DescriptorImageInfo> = Vec::with_capacity(len);
         let mut write_descriptor_sets: Vec<vk::WriteDescriptorSet> = Vec::with_capacity(len);
 
         for i in 0..len {
@@ -1440,6 +1451,11 @@ fn configure_descriptor_sets(
                 buffer: uniform_buffers[i].buffer.handle,
                 offset: 0,
                 range: vk::WHOLE_SIZE,
+            });
+            image_infos.push(vk::DescriptorImageInfo {
+                image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                image_view,
+                sampler,
             });
             write_descriptor_sets.push(vk::WriteDescriptorSet {
                 dst_set: descriptor_sets[i],
@@ -1450,8 +1466,321 @@ fn configure_descriptor_sets(
                 p_buffer_info: &buffer_infos[i],
                 ..Default::default()
             });
+            write_descriptor_sets.push(vk::WriteDescriptorSet {
+                dst_set: descriptor_sets[i],
+                dst_binding: 1,
+                dst_array_element: 0,
+                descriptor_type: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                descriptor_count: 1,
+                p_image_info: &image_infos[i],
+                ..Default::default()
+            });
         }
 
         device.update_descriptor_sets(&write_descriptor_sets, &[]);
     }
 }
+
+fn create_texture_image(instance: &ash::Instance, device: &ash::Device, queue: vk::Queue, command_pool: vk::CommandPool, physical_device: vk::PhysicalDevice) -> Image {
+    unsafe {
+        let image = ImageReader::open("textures/texture.jpg").unwrap().decode().unwrap().into_rgba8();
+        // TODO make this image.len()? which is correct?
+        let buffer_size = std::mem::size_of_val(&*image);
+
+        let mut staging_buffer = Buffer::new(instance, device, physical_device, buffer_size.try_into().unwrap(), vk::BufferUsageFlags::TRANSFER_SRC, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT);
+
+        // TODO make writing a method on Buffer, refactor other things like this
+        let map_ptr = device
+            .map_memory(
+                staging_buffer.memory,
+                0,
+                buffer_size.try_into().unwrap(),
+                vk::MemoryMapFlags::empty(),
+            )
+            .unwrap();
+        let map_ptr = std::mem::transmute::<_, *mut u8>(map_ptr);
+        map_ptr.copy_from_nonoverlapping(image.as_ptr(), image.len());
+        device.unmap_memory(staging_buffer.memory);
+        // tutorial does this
+        // drop(image);
+
+        // TODO make format vary by property of image
+        // TODO make selected supported format
+        let mut texture_image = Image::new(instance, device, physical_device, image.width(), image.height(), vk::Format::R8G8B8A8_SRGB, vk::ImageTiling::OPTIMAL, vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
+                     vk::MemoryPropertyFlags::DEVICE_LOCAL);
+        
+        transition_image_layout(device, queue, command_pool, &texture_image, vk::Format::R8G8B8A8_SRGB, vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
+
+        texture_image.copy_buffer(device, queue, command_pool, staging_buffer.handle, image.width(), image.height());
+
+        transition_image_layout(device, queue, command_pool, &texture_image, vk::Format::R8G8B8A8_SRGB, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+
+        staging_buffer.destroy(device);
+
+        return texture_image
+    }
+}
+
+// TODO encode layout in type system
+struct Image {
+    handle: vk::Image,
+    memory: vk::DeviceMemory
+}
+
+impl Image {
+    fn new(instance: &ash::Instance, device: &ash::Device, physical_device: vk::PhysicalDevice, width: u32, height: u32, format: vk::Format, tiling: vk::ImageTiling, usage: vk::ImageUsageFlags, properties: vk::MemoryPropertyFlags) -> Self {
+        unsafe {
+            // TODO make use the best format that is supported rather than just failing
+            let image_create_info = vk::ImageCreateInfo {
+                image_type: vk::ImageType::TYPE_2D,
+                extent: vk::Extent3D {
+                    width,
+                    height,
+                    depth: 1,
+                },
+                mip_levels: 1,
+                array_layers: 1,
+                format,
+                tiling,
+                initial_layout: vk::ImageLayout::UNDEFINED,
+                usage,
+                sharing_mode: vk::SharingMode::EXCLUSIVE,
+                samples: vk::SampleCountFlags::TYPE_1,
+                flags: vk::ImageCreateFlags::empty(),
+                ..Default::default()
+            };
+
+            let image = device.create_image(&image_create_info, None).unwrap();
+
+            let memory_requirements = device.get_image_memory_requirements(image);
+
+            let memory_allocate_info = vk::MemoryAllocateInfo {
+                allocation_size: memory_requirements.size,
+                memory_type_index: Buffer::get_memory_type_index(instance, physical_device, memory_requirements.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL),
+                ..Default::default()
+            };
+
+            let memory = device.allocate_memory(&memory_allocate_info, None).unwrap();
+
+            device.bind_image_memory(image, memory, 0).unwrap();
+
+            Self {
+                handle: image,
+                memory,
+            }
+        }
+    }
+
+    fn copy_buffer(&mut self, device: &ash::Device, queue: vk::Queue, command_pool: vk::CommandPool, buffer: vk::Buffer, width: u32, height: u32) {
+        unsafe {
+            let command_buffer = BegunOneTimeCommandBuffer::new(device, command_pool);
+
+            let region = vk::BufferImageCopy {
+                buffer_offset: 0,
+                buffer_row_length: 0,
+                buffer_image_height: 0,
+                image_subresource: vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                },
+                image_offset: vk::Offset3D {
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                },
+                image_extent: vk::Extent3D {
+                    width,
+                    height,
+                    depth: 1,
+                },
+            };
+
+            device.cmd_copy_buffer_to_image(command_buffer.handle, buffer, self.handle, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region]);
+
+            command_buffer.submit(device, queue, command_pool);
+        }
+    }
+
+    fn destroy(&mut self, device: &ash::Device) {
+        unsafe {
+            device.destroy_image(self.handle, None);
+            device.free_memory(self.memory, None);
+        }
+    }
+}
+
+// TODO add compile time check that this is submitted
+struct BegunOneTimeCommandBuffer {
+    handle: vk::CommandBuffer,
+}
+
+impl BegunOneTimeCommandBuffer {
+    fn new(device: &ash::Device, command_pool: vk::CommandPool) -> Self {
+        // TODO think about safety here
+        unsafe {
+            // TODO do this with a command pool with VK_COMMAND_POOL_CREATE_TRNSIENT_BIT
+            let allocate_info = vk::CommandBufferAllocateInfo {
+                level: vk::CommandBufferLevel::PRIMARY,
+                command_pool,
+                command_buffer_count: 1,
+                ..Default::default()
+            };
+
+            let command_buffer = device.allocate_command_buffers(&allocate_info).unwrap()[0];
+
+            let begin_info = vk::CommandBufferBeginInfo {
+                flags: vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
+                ..Default::default()
+            };
+
+            device.begin_command_buffer(command_buffer, &begin_info).unwrap();
+
+            Self {
+                handle: command_buffer,
+            }
+        }
+    }
+
+    fn submit(self, device: &ash::Device, queue: vk::Queue, command_pool: vk::CommandPool) {
+        // TODO think about safety here
+        unsafe {
+            device.end_command_buffer(self.handle).unwrap();
+
+            let submit_info = vk::SubmitInfo {
+                command_buffer_count: 1,
+                p_command_buffers: &self.handle,
+                ..Default::default()
+            };
+
+            device
+                .queue_submit(queue, &[submit_info], vk::Fence::null())
+                .unwrap();
+            // TODO make this less coarse, use fence
+            device.queue_wait_idle(queue).unwrap();
+
+            device.free_command_buffers(command_pool, &[self.handle]);
+
+        }
+    }
+}
+
+fn transition_image_layout(device: &ash::Device, queue: vk::Queue, command_pool: vk::CommandPool, image: &Image, format: vk::Format, old_layout: vk::ImageLayout , new_layout: vk::ImageLayout) {
+    unsafe {
+        let command_buffer = BegunOneTimeCommandBuffer::new(device, command_pool);
+
+        // TODO make this behavior determined (and checked) at compile time
+        let transition_rules = LayoutTransitionRules::for_transition(old_layout, new_layout);
+
+        let barrier = vk::ImageMemoryBarrier {
+            old_layout,
+            new_layout,
+            src_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: vk::QUEUE_FAMILY_IGNORED,
+            image: image.handle,
+            subresource_range: vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            src_access_mask: transition_rules.src_access_mask,
+            dst_access_mask: transition_rules.dst_access_mask,
+            ..Default::default()
+        };
+        device.cmd_pipeline_barrier(command_buffer.handle, transition_rules.src_stage_mask, transition_rules.dst_stage_mask, vk::DependencyFlags::empty(), &[], &[], &[barrier]);
+
+        command_buffer.submit(device, queue, command_pool);
+    }
+}
+
+struct LayoutTransitionRules {
+    src_access_mask: vk::AccessFlags,
+    dst_access_mask: vk::AccessFlags,
+    src_stage_mask: vk::PipelineStageFlags,
+    dst_stage_mask: vk::PipelineStageFlags,
+}
+
+impl LayoutTransitionRules {
+    fn for_transition(old_layout: vk::ImageLayout, new_layout: vk::ImageLayout) -> Self {
+        if old_layout == vk::ImageLayout::UNDEFINED && new_layout == vk::ImageLayout::TRANSFER_DST_OPTIMAL {
+            Self {
+                src_access_mask: vk::AccessFlags::empty(),
+                dst_access_mask: vk::AccessFlags::TRANSFER_WRITE,
+                src_stage_mask: vk::PipelineStageFlags::TOP_OF_PIPE,
+                dst_stage_mask: vk::PipelineStageFlags::TRANSFER,
+            }
+        } else if old_layout == vk::ImageLayout::TRANSFER_DST_OPTIMAL && new_layout == vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
+            Self {
+                src_access_mask: vk::AccessFlags::TRANSFER_WRITE,
+                dst_access_mask: vk::AccessFlags::SHADER_READ,
+                src_stage_mask: vk::PipelineStageFlags::TRANSFER,
+                dst_stage_mask: vk::PipelineStageFlags::FRAGMENT_SHADER,
+            }
+        } else {
+            panic!();
+        }
+    }
+}
+
+fn create_texture_image_view(device: &ash::Device, image: vk::Image) -> vk::ImageView {
+    create_image_view(device, image, vk::Format::R8G8B8A8_SRGB)
+}
+
+fn create_image_view(device: &ash::Device, image: vk::Image, format: vk::Format) -> vk::ImageView {
+    unsafe {
+        let create_info = vk::ImageViewCreateInfo {
+            image,
+            view_type: vk::ImageViewType::TYPE_2D,
+            format,
+            subresource_range: vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            components: vk::ComponentMapping {
+                r: vk::ComponentSwizzle::IDENTITY,
+                g: vk::ComponentSwizzle::IDENTITY,
+                b: vk::ComponentSwizzle::IDENTITY,
+                a: vk::ComponentSwizzle::IDENTITY,
+            },
+            ..Default::default()
+        };
+     
+        device.create_image_view(&create_info, None).unwrap()
+    }
+}
+
+fn create_texture_sampler(instance: &ash::Instance, physical_device: vk::PhysicalDevice, device: &ash::Device) -> vk::Sampler {
+    unsafe {
+        // TODO make this a member of renderer
+        let physical_device_properties = instance.get_physical_device_properties(physical_device);
+
+        let create_info = vk::SamplerCreateInfo {
+            mag_filter: vk::Filter::LINEAR,
+            min_filter: vk::Filter::LINEAR,
+            address_mode_u: vk::SamplerAddressMode::REPEAT,
+            address_mode_v: vk::SamplerAddressMode::REPEAT,
+            address_mode_w: vk::SamplerAddressMode::REPEAT,
+            anisotropy_enable: vk::TRUE,
+            max_anisotropy: physical_device_properties.limits.max_sampler_anisotropy,
+            border_color: vk::BorderColor::INT_OPAQUE_BLACK,
+            unnormalized_coordinates: vk::FALSE,
+            compare_enable: vk::FALSE,
+            compare_op: vk::CompareOp::ALWAYS,
+            mipmap_mode: vk::SamplerMipmapMode::LINEAR,
+            mip_lod_bias: 0.0,
+            min_lod: 0.0,
+            max_lod: 0.0,
+            ..Default::default()
+        };
+
+        device.create_sampler(&create_info, None).unwrap()
+    }
+}
+
+
