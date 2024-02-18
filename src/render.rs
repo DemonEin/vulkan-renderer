@@ -32,6 +32,7 @@ pub struct Renderer {
     surface_format: vk::SurfaceFormatKHR,
     swapchain_loader: khr::Swapchain,
     swapchain: Swapchain,
+    framebuffers: Vec<vk::Framebuffer>,
     command_pool: vk::CommandPool,
     render_pass: vk::RenderPass,
     pipeline_layout: vk::PipelineLayout,
@@ -45,6 +46,8 @@ pub struct Renderer {
     texture_image: Image,
     texture_image_view: vk::ImageView,
     texture_sampler: vk::Sampler,
+    depth_image: Image,
+    depth_image_view: vk::ImageView,
 }
 
 impl Renderer {
@@ -81,7 +84,9 @@ impl Renderer {
 
         let swapchain_loader = ash::extensions::khr::Swapchain::new(&instance, &device);
 
-        let render_pass = create_render_pass(&device, surface_format.format);
+        let depth_format = get_depth_format(&instance, physical_device);
+
+        let render_pass = create_render_pass(&device, surface_format.format, depth_format);
 
         let surface_capabilities =
             get_surface_capabilities(&surface_loader, physical_device, surface);
@@ -93,7 +98,6 @@ impl Renderer {
             &swapchain_loader,
             surface,
             surface_format,
-            render_pass,
             extent,
             surface_capabilities,
         );
@@ -208,6 +212,15 @@ impl Renderer {
             ..Default::default()
         };
 
+        let depth_stencil = vk::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: true as vk::Bool32,
+            depth_write_enable: true as vk::Bool32,
+            depth_compare_op: vk::CompareOp::LESS,
+            depth_bounds_test_enable: false as vk::Bool32,
+            stencil_test_enable: false as vk::Bool32,
+            ..Default::default()
+        };
+
         let pipeline_info = vk::GraphicsPipelineCreateInfo {
             stage_count: 2,
             p_stages: shader_stages.as_ptr(),
@@ -216,7 +229,7 @@ impl Renderer {
             p_viewport_state: &viewport_state,
             p_rasterization_state: &rasterizer_create_info,
             p_multisample_state: &multisample_create_info,
-            // stencil
+            p_depth_stencil_state: &depth_stencil,
             p_color_blend_state: &color_blending,
             p_dynamic_state: &dynamic_state,
             layout: pipeline_layout,
@@ -263,6 +276,12 @@ impl Renderer {
             descriptor_set: descriptor_sets[index],
         });
 
+        let depth_image = Image::new(&instance, &device, physical_device, swapchain.extent.width, swapchain.extent.height, depth_format, vk::ImageTiling::OPTIMAL,
+                               vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT, vk::MemoryPropertyFlags::DEVICE_LOCAL);
+        let depth_image_view = create_image_view(&device, depth_image.handle, depth_format, vk::ImageAspectFlags::DEPTH);
+
+        let framebuffers = create_framebuffers(&device, &swapchain.image_views, depth_image_view, render_pass, extent);
+
         Self {
             window,
             entry,
@@ -275,6 +294,7 @@ impl Renderer {
             swapchain_loader,
             surface_format,
             swapchain,
+            framebuffers,
             command_pool,
             render_pass,
             pipeline_layout,
@@ -288,6 +308,8 @@ impl Renderer {
             texture_image,
             texture_image_view,
             texture_sampler,
+            depth_image,
+            depth_image_view,
         }
     }
 
@@ -347,7 +369,7 @@ impl Renderer {
                 )
                 .unwrap();
 
-            self.record_command_buffer(self.swapchain.framebuffers[next_image_index as usize]);
+            self.record_command_buffer(self.framebuffers[next_image_index as usize]);
 
             let submit_info = vk::SubmitInfo {
                 p_wait_semaphores: &frame_recording.image_available_semaphore,
@@ -398,11 +420,15 @@ impl Renderer {
                 .begin_command_buffer(command_buffer, &buffer_begin_info)
                 .unwrap();
 
-            let clear_color = vk::ClearValue {
-                color: vk::ClearColorValue {
-                    float32: [0.0, 0.0, 0.0, 1.0],
-                },
-            };
+            let clear_values = [vk::ClearValue {
+                                    color: vk::ClearColorValue {
+                                        float32: [0.0, 0.0, 0.0, 1.0],
+                                    },
+                                },
+                                vk::ClearValue { 
+                                    depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
+                                },
+            ];
             let render_pass_begin_info = vk::RenderPassBeginInfo {
                 render_pass: self.render_pass,
                 framebuffer,
@@ -410,8 +436,8 @@ impl Renderer {
                     offset: vk::Offset2D::default(),
                     extent,
                 },
-                clear_value_count: 1,
-                p_clear_values: &clear_color,
+                clear_value_count: clear_values.len().try_into().unwrap(),
+                p_clear_values: clear_values.as_ptr(),
                 ..Default::default()
             };
 
@@ -516,6 +542,15 @@ impl Renderer {
             // TODO make waiting less coarse
             self.device.device_wait_idle().unwrap();
             self.swapchain.destroy(&self.device, &self.swapchain_loader);
+
+            // TODO deduplicate with code in Renderer::drop()
+            for framebuffer in &self.framebuffers {
+                self.device.destroy_framebuffer(*framebuffer, None);
+            }
+
+            self.device.destroy_image_view(self.depth_image_view, None);
+            self.depth_image.destroy(&self.device);
+
         }
 
         self.swapchain = Swapchain::new(
@@ -523,10 +558,17 @@ impl Renderer {
             &self.swapchain_loader,
             self.surface,
             self.surface_format,
-            self.render_pass,
             extent,
             surface_capabilities,
         );
+        
+        // TODO consider not recalculating depth format
+        let depth_format = get_depth_format(&self.instance, self.physical_device);
+        self.depth_image = Image::new(&self.instance, &self.device, self.physical_device, self.swapchain.extent.width, self.swapchain.extent.height, depth_format, vk::ImageTiling::OPTIMAL,
+                               vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT, vk::MemoryPropertyFlags::DEVICE_LOCAL);
+        self.depth_image_view = create_image_view(&self.device, self.depth_image.handle, depth_format, vk::ImageAspectFlags::DEPTH);
+
+        self.framebuffers = create_framebuffers(&self.device, &self.swapchain.image_views, self.depth_image_view, self.render_pass, extent);
     }
 }
 
@@ -543,11 +585,19 @@ impl Drop for Renderer {
                 frame_recording.destroy_all_but_pooled(&self.device);
             }
 
+            for framebuffer in &self.framebuffers {
+                self.device.destroy_framebuffer(*framebuffer, None);
+            }
+
             self.swapchain.destroy(&self.device, &self.swapchain_loader);
 
             self.device.destroy_sampler(self.texture_sampler, None);
             self.device.destroy_image_view(self.texture_image_view, None);
             self.texture_image.destroy(&self.device);
+
+            // TODO consider making depth objects part of Swapchain struct
+            self.device.destroy_image_view(self.depth_image_view, None);
+            self.depth_image.destroy(&self.device);
 
             self.device.destroy_pipeline(self.graphics_pipeline, None);
             self.device
@@ -577,7 +627,6 @@ struct Swapchain {
     handle: vk::SwapchainKHR,
     extent: vk::Extent2D,
     image_views: Vec<vk::ImageView>,
-    framebuffers: Vec<vk::Framebuffer>,
 }
 
 impl Swapchain {
@@ -587,7 +636,6 @@ impl Swapchain {
         swapchain_loader: &khr::Swapchain,
         surface: vk::SurfaceKHR,
         surface_format: vk::SurfaceFormatKHR,
-        render_pass: vk::RenderPass,
         extent: vk::Extent2D,
         surface_capabilities: vk::SurfaceCapabilitiesKHR,
     ) -> Self {
@@ -601,21 +649,15 @@ impl Swapchain {
 
         let swapchain_images = unsafe { swapchain_loader.get_swapchain_images(handle).unwrap() };
         let image_views = create_image_views(device, swapchain_images, surface_format.format);
-        let framebuffers = create_framebuffers(device, &image_views, render_pass, extent);
 
         Self {
             handle,
             extent,
             image_views,
-            framebuffers,
         }
     }
 
     unsafe fn destroy(&mut self, device: &ash::Device, loader: &khr::Swapchain) {
-        for framebuffer in &self.framebuffers {
-            device.destroy_framebuffer(*framebuffer, None);
-        }
-
         for image_view in &self.image_views {
             device.destroy_image_view(*image_view, None);
         }
@@ -647,34 +689,57 @@ impl FrameRecording {
 
 struct Vector<const N: usize>([f32; N]);
 
-const VERTICES: [Vertex; 4] = [
+const VERTICES: [Vertex; 8] = [
     Vertex {
-        position: Vector([-0.5, -0.5]),
+        position: Vector([-0.5, -0.5, 0.0]),
         color: Vector([1.0, 0.0, 0.0]),
         texture_coordinates: Vector([0.0, 1.0]),
     },
     Vertex {
-        position: Vector([0.5, -0.5]),
+        position: Vector([0.5, -0.5, 0.0]),
         color: Vector([0.0, 1.0, 0.0]),
         texture_coordinates: Vector([1.0, 1.0]),
     },
     Vertex {
-        position: Vector([0.5, 0.5]),
+        position: Vector([0.5, 0.5, 0.0]),
         color: Vector([0.0, 0.0, 1.0]),
         texture_coordinates: Vector([1.0, 0.0]),
     },
     Vertex {
-        position: Vector([-0.5, 0.5]),
+        position: Vector([-0.5, 0.5, 0.0]),
+        color: Vector([1.0, 1.0, 1.0]),
+        texture_coordinates: Vector([0.0, 0.0]),
+    },
+
+    Vertex {
+        position: Vector([0.0, 0.0, -1.0]),
+        color: Vector([1.0, 0.0, 0.0]),
+        texture_coordinates: Vector([0.0, 1.0]),
+    },
+    Vertex {
+        position: Vector([1.0, 0.0, -1.0]),
+        color: Vector([0.0, 1.0, 0.0]),
+        texture_coordinates: Vector([1.0, 1.0]),
+    },
+    Vertex {
+        position: Vector([1.0, 1.0, -1.0]),
+        color: Vector([0.0, 0.0, 1.0]),
+        texture_coordinates: Vector([1.0, 0.0]),
+    },
+    Vertex {
+        position: Vector([0.0, 1.0, -1.0]),
         color: Vector([1.0, 1.0, 1.0]),
         texture_coordinates: Vector([0.0, 0.0]),
     },
 ];
 
 // this item type and size cannot be trivially changed
-const VERTEX_INDICES: [u16; 6] = [2, 1, 0, 0, 3, 2];
+const VERTEX_INDICES: [u16; 12] = [2, 1, 0, 0, 3, 2,
+                                  6, 5, 4, 4, 7, 6
+];
 
 struct Vertex {
-    position: Vector<2>,
+    position: Vector<3>,
     color: Vector<3>,
     texture_coordinates: Vector<2>,
 }
@@ -693,7 +758,7 @@ impl Vertex {
             vk::VertexInputAttributeDescription {
                 binding: 0,
                 location: 0,
-                format: vk::Format::R32G32_SFLOAT,
+                format: vk::Format::R32G32B32_SFLOAT,
                 offset: offset_of!(Self, position).try_into().unwrap(),
             },
             vk::VertexInputAttributeDescription {
@@ -746,7 +811,7 @@ impl VertexBuffer {
                     vk::MemoryMapFlags::empty(),
                 )
                 .unwrap();
-            let map_ptr = std::mem::transmute::<_, *mut [Vertex; 4]>(map_ptr);
+            let map_ptr = std::mem::transmute::<_, *mut [Vertex; 8]>(map_ptr);
             map_ptr.write(VERTICES);
             device.unmap_memory(staging_buffer.memory);
 
@@ -816,7 +881,7 @@ impl IndexBuffer {
                     vk::MemoryMapFlags::empty(),
                 )
                 .unwrap();
-            let map_ptr = std::mem::transmute::<_, *mut [u16; 6]>(map_ptr);
+            let map_ptr = std::mem::transmute::<_, *mut [u16; 12]>(map_ptr);
             map_ptr.write(VERTEX_INDICES);
             device.unmap_memory(staging_buffer.memory);
 
@@ -1195,7 +1260,7 @@ fn create_image_views(
 ) -> Vec<vk::ImageView> {
     let mut image_views = Vec::with_capacity(swapchain_images.len());
     for image in swapchain_images {
-        image_views.push(create_image_view(device, image, image_format));
+        image_views.push(create_image_view(device, image, image_format, vk::ImageAspectFlags::COLOR));
     }
     image_views
 }
@@ -1224,9 +1289,9 @@ fn create_pipeline_layout(
     }
 }
 
-fn create_render_pass(device: &ash::Device, format: vk::Format) -> vk::RenderPass {
+fn create_render_pass(device: &ash::Device, color_format: vk::Format, depth_format: vk::Format) -> vk::RenderPass {
     let color_attachment = vk::AttachmentDescription {
-        format,
+        format: color_format,
         samples: vk::SampleCountFlags::TYPE_1,
         load_op: vk::AttachmentLoadOp::CLEAR,
         store_op: vk::AttachmentStoreOp::STORE,
@@ -1242,26 +1307,48 @@ fn create_render_pass(device: &ash::Device, format: vk::Format) -> vk::RenderPas
         layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
     };
 
+    let depth_attachment = vk::AttachmentDescription {
+        // TODO don't compute twice?
+        format: depth_format,
+        samples: vk::SampleCountFlags::TYPE_1,
+        load_op: vk::AttachmentLoadOp::CLEAR,
+        store_op: vk::AttachmentStoreOp::DONT_CARE,
+        stencil_load_op: vk::AttachmentLoadOp::DONT_CARE,
+        stencil_store_op: vk::AttachmentStoreOp::DONT_CARE,
+        initial_layout: vk::ImageLayout::UNDEFINED,
+        final_layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        ..Default::default()
+    };
+
+    let depth_attachment_ref = vk::AttachmentReference {
+        attachment: 1,
+        layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    };
+
     let subpass = vk::SubpassDescription {
         pipeline_bind_point: vk::PipelineBindPoint::GRAPHICS,
         color_attachment_count: 1,
         p_color_attachments: &color_attachment_ref,
+        p_depth_stencil_attachment: &depth_attachment_ref,
         ..Default::default()
     };
 
     let dependency = vk::SubpassDependency {
         src_subpass: vk::SUBPASS_EXTERNAL,
         dst_subpass: 0,
-        src_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+        src_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
         src_access_mask: vk::AccessFlags::empty(),
-        dst_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-        dst_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+        dst_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+        dst_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
         dependency_flags: vk::DependencyFlags::empty(),
     };
 
+    let attachments = [color_attachment, depth_attachment];
+
     let create_info = vk::RenderPassCreateInfo {
-        attachment_count: 1,
-        p_attachments: &color_attachment,
+        // TODO remove tight coupling with number of attachments in framebuffer and in render pass
+        attachment_count: attachments.len().try_into().unwrap(),
+        p_attachments: attachments.as_ptr(),
         subpass_count: 1,
         p_subpasses: &subpass,
         p_dependencies: &dependency,
@@ -1274,16 +1361,19 @@ fn create_render_pass(device: &ash::Device, format: vk::Format) -> vk::RenderPas
 
 fn create_framebuffers(
     device: &ash::Device,
-    image_views: &Vec<vk::ImageView>,
+    swapchain_image_views: &Vec<vk::ImageView>,
+    depth_image_view: vk::ImageView,
     render_pass: vk::RenderPass,
     extent: vk::Extent2D,
 ) -> Vec<vk::Framebuffer> {
-    let mut framebuffers = Vec::with_capacity(image_views.len());
-    for image_view in image_views {
+    let mut framebuffers = Vec::with_capacity(swapchain_image_views.len());
+    for swapchain_image_view in swapchain_image_views {
+        let attachments = [*swapchain_image_view, depth_image_view];
+
         let create_info = vk::FramebufferCreateInfo {
             render_pass,
-            attachment_count: 1,
-            p_attachments: image_view,
+            attachment_count: attachments.len().try_into().unwrap(),
+            p_attachments: attachments.as_ptr(),
             width: extent.width,
             height: extent.height,
             layers: 1,
@@ -1726,17 +1816,17 @@ impl LayoutTransitionRules {
 }
 
 fn create_texture_image_view(device: &ash::Device, image: vk::Image) -> vk::ImageView {
-    create_image_view(device, image, vk::Format::R8G8B8A8_SRGB)
+    create_image_view(device, image, vk::Format::R8G8B8A8_SRGB, vk::ImageAspectFlags::COLOR)
 }
 
-fn create_image_view(device: &ash::Device, image: vk::Image, format: vk::Format) -> vk::ImageView {
+fn create_image_view(device: &ash::Device, image: vk::Image, format: vk::Format, aspect_flags: vk::ImageAspectFlags) -> vk::ImageView {
     unsafe {
         let create_info = vk::ImageViewCreateInfo {
             image,
             view_type: vk::ImageViewType::TYPE_2D,
             format,
             subresource_range: vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
+                aspect_mask: aspect_flags,
                 base_mip_level: 0,
                 level_count: 1,
                 base_array_layer: 0,
@@ -1783,4 +1873,24 @@ fn create_texture_sampler(instance: &ash::Instance, physical_device: vk::Physica
     }
 }
 
+fn get_depth_format(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> vk::Format {
+    let candidates = [vk::Format::D32_SFLOAT, vk::Format::D32_SFLOAT_S8_UINT, vk::Format::D24_UNORM_S8_UINT];
+    get_supported_format(instance, physical_device, candidates, vk::ImageTiling::OPTIMAL, vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+}
+
+fn get_supported_format(instance: &ash::Instance, physical_device: vk::PhysicalDevice, candidates: impl IntoIterator<Item=vk::Format>, tiling: vk::ImageTiling , features: vk::FormatFeatureFlags ) -> vk::Format {
+    for format in candidates {
+        let format_properties = unsafe { instance.get_physical_device_format_properties(physical_device, format) };
+        if tiling == vk::ImageTiling::LINEAR && (format_properties.linear_tiling_features & features) == features {
+            return format;
+        } else if tiling == vk::ImageTiling::OPTIMAL && (format_properties.optimal_tiling_features & features) == features {
+            return format;
+        }
+    }
+    panic!();
+}
+
+fn has_stencil_component(format: vk::Format) -> bool {
+    format == vk::Format::D32_SFLOAT_S8_UINT || format == vk::Format::D24_UNORM_S8_UINT
+}
 
